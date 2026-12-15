@@ -425,3 +425,44 @@ input:focus { outline: none; border-color: rgba(166,227,107,.65); box-shadow: 0 
 }
 
 
+
+
+/* Etapas 7 e 8 — apresentação anônima, avaliação e pódio */
+.review-panel, .results-panel {
+  margin: 18px 0; padding: 22px; border: 1px solid rgba(239,190,111,.23);
+  border-radius: 14px; background: linear-gradient(135deg, rgba(41,48,35,.96), rgba(22,31,26,.97));
+  box-shadow: 0 18px 50px rgba(0,0,0,.16);
+}
+.review-panel-world { margin: 14px 0 18px; }
+.review-heading h2, .results-heading h2 { margin: 0 0 8px; font-size: clamp(22px, 3vw, 30px); letter-spacing: -.05em; }
+.review-subtitle, .results-subtitle { margin: 0; color: #9aa998; font-size: 11px; line-height: 1.6; }
+.review-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 11px 13px; border: 1px solid rgba(194,218,187,.1); border-radius: 8px; background: rgba(7,14,10,.3); color: #c4d1c0; font-size: 11px; }
+.review-countdown { color: #f0c77e; font-size: 16px; font-variant-numeric: tabular-nums; }
+.review-message { margin: 13px 0 0; color: #c4d0bf; font-size: 11px; }
+.review-rating-controls { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 8px; margin-top: 13px; }
+.review-rating-button { min-height: 66px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px; padding: 9px 6px; border: 1px solid rgba(194,218,187,.14); border-radius: 9px; color: #e7eedf; background: rgba(7,14,10,.38); cursor: pointer; transition: border-color .16s ease, transform .16s ease, background .16s ease; }
+.review-rating-button:hover:not(:disabled) { transform: translateY(-2px); border-color: rgba(166,227,107,.55); background: rgba(98,139,67,.17); }
+.review-rating-button:disabled { opacity: .5; cursor: wait; }
+.review-rating-button strong { color: #efc478; letter-spacing: .04em; font-size: 14px; }
+.review-rating-button span { font-size: 9px; font-weight: 800; }
+.results-heading { text-align: center; }
+.results-podium { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; align-items: end; margin-top: 20px; }
+.podium-card { min-width: 0; min-height: 170px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 15px 10px; border: 1px solid rgba(194,218,187,.13); border-radius: 11px; background: rgba(7,14,10,.34); text-align: center; }
+.podium-place-1 { min-height: 190px; border-color: rgba(239,190,111,.48); background: linear-gradient(160deg, rgba(146,104,47,.2), rgba(7,14,10,.4)); }
+.podium-medal { font-size: 31px; }
+.podium-place { color: #e7bd79; font-size: 8px; font-weight: 950; letter-spacing: .13em; }
+.podium-player-name { max-width: 100%; overflow-wrap: anywhere; color: #f0f4e9; font-size: 13px; }
+.podium-score { color: #c8e99f; font-size: 19px; font-weight: 950; font-variant-numeric: tabular-nums; }
+.podium-card small { color: #8d9a8e; font-size: 8px; }
+.results-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 15px; border-top: 1px solid rgba(194,218,187,.1); }
+.results-actions p { margin: 0; color: #9aa998; font-size: 10px; line-height: 1.5; }
+.results-actions .button { min-width: 150px; }
+@media (max-width: 600px) {
+  .review-panel, .results-panel { padding: 17px; }
+  .review-rating-controls { grid-template-columns: repeat(5, minmax(0,1fr)); gap: 5px; }
+  .review-rating-button { min-height: 60px; padding: 7px 2px; }
+  .review-rating-button span { font-size: 8px; }
+  .results-podium { grid-template-columns: 1fr; align-items: stretch; }
+  .podium-card, .podium-place-1 { min-height: 120px; }
+  .results-actions { align-items: stretch; flex-direction: column; }
+}

@@ -511,3 +511,170 @@ test('permite novos jogadores entrarem depois que a rodada termina', () => {
   assert.equal(result.ok, true);
   assert.equal(manager.getPublicState('ABC234').playerCount, 3);
 });
+
+test('após o encerramento da construção, a apresentação começa automaticamente', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 2_000, reviewDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+
+  manager.testClock.advance(manager.buildDurationMs);
+  assert.equal(manager.getPublicGameState('ABC234').phase, 'build-ended');
+  manager.testClock.advance(2_000);
+
+  const game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'reviewing');
+  assert.equal(game.review.index, 1);
+  assert.equal(game.review.total, 2);
+  assert.equal(game.review.requiredVotes, 1);
+  assert.equal('ownerName' in game.review, false);
+});
+
+test('não permite votar na própria construção e avança após o voto dos outros', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  let game = manager.getPublicGameState('ABC234');
+  const target = game.review.plotId;
+  const targetOwner = manager.getPublicState('ABC234').players.find((player) => player.plotId === target);
+  const ownerVote = manager.voteOnBuild('ABC234', targetOwner.id, 5);
+  assert.equal(ownerVote.ok, false);
+  assert.match(ownerVote.error, /própria construção/i);
+
+  const otherPlayer = manager.getPublicState('ABC234').players.find((player) => player.plotId !== target);
+  const accepted = manager.voteOnBuild('ABC234', otherPlayer.id, 4);
+  assert.equal(accepted.ok, true);
+  game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'reviewing');
+  assert.equal(game.review.index, 2);
+});
+
+test('rejeita notas inválidas e votos duplicados na mesma construção', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b', 'socket-c']);
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  const review = manager.getPublicGameState('ABC234').review;
+  const owner = manager.getPublicState('ABC234').players.find((player) => player.plotId === review.plotId);
+  const voter = manager.getPublicState('ABC234').players.find((player) => player.id !== owner.id);
+  assert.equal(manager.voteOnBuild('ABC234', voter.id, 0).ok, false);
+  assert.equal(manager.voteOnBuild('ABC234', voter.id, 6).ok, false);
+  assert.equal(manager.voteOnBuild('ABC234', voter.id, 5).ok, true);
+  const duplicate = manager.voteOnBuild('ABC234', voter.id, 4);
+  assert.equal(duplicate.ok, false);
+  assert.match(duplicate.error, /já avaliou/i);
+});
+
+test('calcula a classificação final e revela os nomes somente nos resultados', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000, random: () => 0.99 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b', 'socket-c']);
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  while (manager.getPublicGameState('ABC234').phase === 'reviewing') {
+    const game = manager.getPublicGameState('ABC234');
+    const candidate = manager.getPublicState('ABC234').players.find((player) => player.plotId === game.review.plotId);
+    for (const voter of manager.getPublicState('ABC234').players.filter((player) => player.id !== candidate.id)) {
+      const score = candidate.id === 'socket-a' ? 5 : candidate.id === 'socket-b' ? 3 : 1;
+      const result = manager.voteOnBuild('ABC234', voter.id, score);
+      assert.equal(result.ok, true);
+    }
+  }
+
+  const finalGame = manager.getPublicGameState('ABC234');
+  assert.equal(finalGame.phase, 'results');
+  assert.equal(finalGame.results.length, 3);
+  assert.equal(finalGame.results[0].playerName, 'Davi');
+  assert.equal(finalGame.results[0].averageScore, 5);
+  assert.equal(finalGame.results[1].playerName, 'Ana');
+  assert.equal(finalGame.results[2].playerName, 'Caio');
+  assert.equal(finalGame.review, null);
+});
+
+test('o tempo da avaliação avança automaticamente para a próxima construção', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 2_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  const first = manager.getPublicGameState('ABC234').review;
+  manager.testClock.advance(2_000);
+  const second = manager.getPublicGameState('ABC234').review;
+  assert.equal(second.index, 2);
+  assert.notEqual(second.plotId, first.plotId);
+});
+
+test('nova rodada limpa as construções anteriores e reinicia a votação', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  while (manager.getPublicGameState('ABC234').phase === 'reviewing') {
+    const game = manager.getPublicGameState('ABC234');
+    const candidate = manager.getPublicState('ABC234').players.find((player) => player.plotId === game.review.plotId);
+    const voter = manager.getPublicState('ABC234').players.find((player) => player.id !== candidate.id);
+    manager.voteOnBuild('ABC234', voter.id, 4);
+  }
+
+  assert.equal(manager.getPublicGameState('ABC234').phase, 'results');
+  const next = manager.startThemeVote('ABC234', 'socket-a');
+  assert.equal(next.ok, true);
+  assert.equal(next.game.phase, 'theme-voting');
+  assert.equal(next.removedBlocks.length, 1);
+  assert.equal(manager.getBuildState('ABC234', 'socket-a').state.blocks.length, 0);
+});
+
+test('jogador que entrou depois da construção não pode avaliar a rodada anterior', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.testClock.advance(manager.buildDurationMs);
+  manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  manager.testClock.advance(1);
+
+  const game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'reviewing');
+  assert.equal(game.review.participantPlotIds.length, 2);
+  assert.equal(game.review.participantPlotIds.includes('P3'), false);
+  const result = manager.voteOnBuild('ABC234', 'socket-c', 5);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /não participou/i);
+});
+
+test('ao sair um participante anterior ao candidato atual, a apresentação não pula o próximo terreno', () => {
+  const manager = managerWithCodes(['ABC234'], { reviewIntroMs: 1, reviewDurationMs: 10_000, random: () => 0.99 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  manager.joinRoom('ABC234', 'socket-d', 'Bia');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b', 'socket-c', 'socket-d']);
+  manager.testClock.advance(manager.buildDurationMs + 1);
+
+  let game = manager.getPublicGameState('ABC234');
+  const firstCandidate = manager.getPublicState('ABC234').players.find((player) => player.plotId === game.review.plotId);
+  const firstVoters = manager.getPublicState('ABC234').players.filter((player) => player.id !== firstCandidate.id);
+  firstVoters.forEach((player) => manager.voteOnBuild('ABC234', player.id, 4));
+
+  game = manager.getPublicGameState('ABC234');
+  assert.equal(game.review.index, 2);
+  const secondCandidate = manager.getPublicState('ABC234').players.find((player) => player.plotId === game.review.plotId);
+  manager.removePlayer(firstCandidate.id);
+
+  const after = manager.getPublicGameState('ABC234');
+  assert.equal(after.phase, 'reviewing');
+  assert.equal(after.review.index, 1);
+  assert.equal(after.review.plotId, secondCandidate.plotId);
+});

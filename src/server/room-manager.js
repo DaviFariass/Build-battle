@@ -62,6 +62,8 @@ class RoomManager {
     this.resultDurationMs = options.resultDurationMs ?? 3_000;
     this.countdownDurationMs = options.countdownDurationMs ?? 5_000;
     this.buildDurationMs = options.buildDurationMs ?? 5 * 60_000;
+    this.reviewIntroMs = options.reviewIntroMs ?? 3_000;
+    this.reviewDurationMs = options.reviewDurationMs ?? 30_000;
   }
 
   createRoom(socketId, rawName) {
@@ -92,6 +94,16 @@ class RoomManager {
         resultTimer: null,
         countdownTimer: null,
         buildTimer: null,
+        reviewIntroTimer: null,
+        reviewTimer: null,
+        reviewIntroEndsAt: null,
+        reviewId: null,
+        roundPlayerIds: [],
+        reviewOrder: [],
+        reviewIndex: 0,
+        ratings: new Map(),
+        reviewEndsAt: null,
+        results: [],
       },
     };
 
@@ -118,7 +130,7 @@ class RoomManager {
 
     const room = this.rooms.get(code);
     if (!room) return { ok: false, error: 'Sala não encontrada. Confira o código e tente novamente.' };
-    if (!['theme-voting', 'build-ended'].includes(room.game.phase)) {
+    if (!['theme-voting', 'build-ended', 'results'].includes(room.game.phase)) {
       return { ok: false, error: 'A rodada já começou. Aguarde o encerramento para entrar na próxima.' };
     }
     if (room.players.size >= this.maxPlayers) return { ok: false, error: 'Essa sala já está cheia.' };
@@ -154,6 +166,8 @@ class RoomManager {
           removedBlocks.push({ x: block.x, y: block.y, z: block.z, ownerId: socketId });
         }
       }
+
+      this.handleReviewPlayerDeparture(room, socketId);
 
       let hostChanged = false;
       if (room.players.size === 0) {
@@ -225,7 +239,33 @@ class RoomManager {
       buildStartedAt: room.game.buildStartedAt,
       buildEndsAt: room.game.buildEndsAt,
       buildDurationMs: this.buildDurationMs,
+      reviewIntroEndsAt: room.game.reviewIntroEndsAt,
+      reviewId: room.game.reviewId,
+      review: this.getCurrentReviewPublic(room),
+      reviewDurationMs: this.reviewDurationMs,
+      results: room.game.results.map((item) => ({ ...item })),
       serverNow: this.now(),
+    };
+  }
+
+  getCurrentReviewPublic(room) {
+    if (room.game.phase !== 'reviewing') return null;
+    const candidateId = room.game.reviewOrder[room.game.reviewIndex];
+    const candidate = room.players.get(candidateId);
+    if (!candidate) return null;
+    const plot = this.getPlotDefinition(candidate.plotId);
+    if (!plot) return null;
+    const ratings = room.game.ratings.get(candidateId) ?? new Map();
+    return {
+      id: room.game.reviewId,
+      index: room.game.reviewIndex + 1,
+      total: room.game.reviewOrder.length,
+      plotId: plot.id,
+      plot: { id: plot.id, minX: plot.minX, maxX: plot.maxX, minZ: plot.minZ, maxZ: plot.maxZ, row: plot.row, index: plot.index },
+      votedCount: ratings.size,
+      requiredVotes: Math.max(0, room.game.reviewOrder.filter((id) => id !== candidate.id && room.players.has(id)).length),
+      participantPlotIds: room.game.reviewOrder.filter((id) => room.players.has(id)).map((id) => room.players.get(id).plotId),
+      endsAt: room.game.reviewEndsAt,
     };
   }
 
@@ -236,8 +276,10 @@ class RoomManager {
     if (!player) return { ok: false, error: 'Você não pertence mais a esta sala.' };
     if (room.hostId !== socketId) return { ok: false, error: 'Somente o anfitrião pode iniciar a votação.' };
     if (room.players.size < 2) return { ok: false, error: 'São necessários pelo menos 2 jogadores para votar em um tema.' };
-    if (room.game.phase !== 'build-ended') return { ok: false, error: 'Uma nova rodada só pode começar depois do encerramento da construção.' };
+    if (!['build-ended', 'results'].includes(room.game.phase)) return { ok: false, error: 'Uma nova rodada só pode começar depois da apresentação e dos resultados.' };
 
+    const removedBlocks = [...room.blocks.values()].map((block) => ({ x: block.x, y: block.y, z: block.z, ownerId: block.ownerId }));
+    room.blocks.clear();
     this.clearGameTimers(room);
     room.game.voteRound += 1;
     room.game.voteId = `${room.code}-${room.game.voteRound}`;
@@ -248,9 +290,17 @@ class RoomManager {
     room.game.countdownEndsAt = null;
     room.game.buildStartedAt = null;
     room.game.buildEndsAt = null;
+    room.game.reviewIntroEndsAt = null;
+    room.game.reviewId = null;
+    room.game.roundPlayerIds = [];
+    room.game.reviewOrder = [];
+    room.game.reviewIndex = 0;
+    room.game.ratings = new Map();
+    room.game.reviewEndsAt = null;
+    room.game.results = [];
     room.game.phase = 'theme-voting';
 
-    return { ok: true, game: this.getPublicGameState(room.code) };
+    return { ok: true, game: this.getPublicGameState(room.code), removedBlocks };
   }
 
   voteTheme(rawCode, socketId, rawThemeId) {
@@ -266,6 +316,171 @@ class RoomManager {
     room.game.votes.set(socketId, theme.id);
     this.finalizeThemeVoteIfComplete(room);
     return { ok: true, game: this.getPublicGameState(room.code) };
+  }
+
+  voteOnBuild(rawCode, socketId, rawScore) {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return { ok: false, error: 'Sala não encontrada.' };
+    if (!room.players.has(socketId)) return { ok: false, error: 'Você não pertence mais a esta sala.' };
+    if (room.game.phase !== 'reviewing') return { ok: false, error: 'A avaliação das construções não está aberta.' };
+    if (!room.game.reviewOrder.includes(socketId)) return { ok: false, error: 'Você não participou desta rodada e não pode avaliar as construções.' };
+    if (!Number.isInteger(rawScore) || rawScore < 1 || rawScore > 5) {
+      return { ok: false, error: 'Escolha uma nota entre 1 e 5.' };
+    }
+
+    const candidateId = room.game.reviewOrder[room.game.reviewIndex];
+    if (!candidateId || !room.players.has(candidateId)) return { ok: false, error: 'Esta apresentação não está mais disponível.' };
+    if (candidateId === socketId) return { ok: false, error: 'Você não pode votar na própria construção.' };
+
+    const ratings = room.game.ratings.get(candidateId) ?? new Map();
+    if (ratings.has(socketId)) return { ok: false, error: 'Você já avaliou esta construção.' };
+    ratings.set(socketId, rawScore);
+    room.game.ratings.set(candidateId, ratings);
+
+    const requiredVotes = room.game.reviewOrder.filter((id) => id !== candidateId && room.players.has(id)).length;
+    if (ratings.size >= requiredVotes) this.advanceReviewCandidate(room);
+
+    return { ok: true, game: this.getPublicGameState(room.code) };
+  }
+
+  startReviewPhase(room) {
+    if (room.game.phase !== 'build-ended') return false;
+    room.game.reviewIntroTimer = null;
+    room.game.reviewIntroEndsAt = null;
+
+    const roundPlayers = room.game.roundPlayerIds.length ? room.game.roundPlayerIds : [...room.players.keys()];
+    room.game.reviewOrder = this.shuffle(roundPlayers.filter((id) => room.players.has(id)));
+    room.game.reviewIndex = 0;
+    room.game.ratings = new Map(room.game.reviewOrder.map((id) => [id, new Map()]));
+    room.game.reviewId = `${room.code}-${room.game.voteRound}-review`;
+
+    if (room.game.reviewOrder.length < 2) {
+      this.finishReviewPhase(room);
+      return true;
+    }
+
+    room.game.phase = 'reviewing';
+    this.startCurrentReview(room);
+    return true;
+  }
+
+  startCurrentReview(room) {
+    if (room.game.reviewTimer !== null) this.clearTimeoutFn(room.game.reviewTimer);
+    room.game.reviewTimer = null;
+    const candidateId = room.game.reviewOrder[room.game.reviewIndex];
+    if (!candidateId || !room.players.has(candidateId)) {
+      this.advanceReviewCandidate(room);
+      return;
+    }
+
+    room.game.reviewEndsAt = this.now() + this.reviewDurationMs;
+    const expectedVotes = room.game.reviewOrder.filter((id) => id !== candidateId && room.players.has(id)).length;
+    const ratings = room.game.ratings.get(candidateId) ?? new Map();
+    if (ratings.size >= expectedVotes) {
+      this.advanceReviewCandidate(room);
+      return;
+    }
+
+    const reviewId = room.game.reviewId;
+    const reviewIndex = room.game.reviewIndex;
+    room.game.reviewTimer = this.setTimeoutFn(() => {
+      room.game.reviewTimer = null;
+      if (this.rooms.get(room.code) !== room || room.game.phase !== 'reviewing'
+        || room.game.reviewId !== reviewId || room.game.reviewIndex !== reviewIndex) return;
+      this.advanceReviewCandidate(room);
+      this.notifyGameStateChange(room.code);
+    }, this.reviewDurationMs);
+  }
+
+  advanceReviewCandidate(room) {
+    if (room.game.reviewTimer !== null) this.clearTimeoutFn(room.game.reviewTimer);
+    room.game.reviewTimer = null;
+    room.game.reviewEndsAt = null;
+    room.game.reviewIndex += 1;
+    if (room.game.reviewIndex >= room.game.reviewOrder.length) {
+      this.finishReviewPhase(room);
+      return;
+    }
+    this.startCurrentReview(room);
+  }
+
+  finishReviewPhase(room) {
+    if (room.game.reviewTimer !== null) this.clearTimeoutFn(room.game.reviewTimer);
+    room.game.reviewTimer = null;
+    room.game.reviewEndsAt = null;
+
+    const entries = room.game.reviewOrder
+      .filter((id) => room.players.has(id))
+      .map((id) => {
+        const player = room.players.get(id);
+        const ratings = [...(room.game.ratings.get(id)?.values() ?? [])];
+        const totalScore = ratings.reduce((sum, score) => sum + score, 0);
+        const averageScore = ratings.length ? totalScore / ratings.length : 0;
+        return {
+          playerId: id,
+          playerName: player.name,
+          plotId: player.plotId,
+          totalScore,
+          averageScore,
+          votesReceived: ratings.length,
+          tieBreak: this.random(),
+        };
+      })
+      .sort((a, b) => b.averageScore - a.averageScore || b.totalScore - a.totalScore || a.tieBreak - b.tieBreak);
+
+    room.game.results = entries.map((entry, index) => ({
+      rank: index + 1,
+      playerId: entry.playerId,
+      playerName: entry.playerName,
+      plotId: entry.plotId,
+      totalScore: entry.totalScore,
+      averageScore: Number(entry.averageScore.toFixed(2)),
+      votesReceived: entry.votesReceived,
+    }));
+    room.game.phase = 'results';
+  }
+
+  handleReviewPlayerDeparture(room, socketId) {
+    for (const ratings of room.game.ratings.values()) ratings.delete(socketId);
+    if (room.game.phase !== 'reviewing') return;
+
+    const oldIndex = room.game.reviewIndex;
+    const departedIndex = room.game.reviewOrder.indexOf(socketId);
+    const wasCurrentCandidate = departedIndex === oldIndex;
+    room.game.reviewOrder = room.game.reviewOrder.filter((id) => id !== socketId);
+
+    if (room.game.reviewOrder.length < 2) {
+      this.finishReviewPhase(room);
+      return;
+    }
+
+    if (wasCurrentCandidate) {
+      // O próximo participante ocupa o mesmo índice do candidato que saiu.
+      room.game.reviewIndex = Math.min(oldIndex, room.game.reviewOrder.length - 1);
+      this.startCurrentReview(room);
+      return;
+    }
+
+    if (departedIndex >= 0 && departedIndex < oldIndex) {
+      // A remoção ocorreu antes do candidato atual; ajusta o índice para não pular uma construção.
+      room.game.reviewIndex = Math.max(0, oldIndex - 1);
+    }
+
+    const candidateId = room.game.reviewOrder[room.game.reviewIndex];
+    const ratings = room.game.ratings.get(candidateId) ?? new Map();
+    const requiredVotes = room.game.reviewOrder.filter((id) => id !== candidateId && room.players.has(id)).length;
+    if (ratings.size >= requiredVotes) {
+      this.advanceReviewCandidate(room);
+    }
+  }
+
+  shuffle(items) {
+    const shuffled = [...items];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const randomIndex = Math.min(index, Math.max(0, Math.floor(this.random() * (index + 1))));
+      [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+    }
+    return shuffled;
   }
 
   pickThemeOptions() {
@@ -325,6 +540,7 @@ class RoomManager {
   }
 
   beginBuildPhase(room) {
+    room.game.roundPlayerIds = [...room.players.keys()];
     room.game.phase = 'building';
     room.game.countdownEndsAt = null;
     room.game.buildStartedAt = this.now();
@@ -342,6 +558,13 @@ class RoomManager {
     room.game.buildTimer = null;
     room.game.phase = 'build-ended';
     room.game.buildEndsAt = this.now();
+    room.game.reviewIntroEndsAt = this.now() + this.reviewIntroMs;
+    room.game.reviewIntroTimer = this.setTimeoutFn(() => {
+      room.game.reviewIntroTimer = null;
+      if (this.rooms.get(room.code) !== room || room.game.phase !== 'build-ended') return;
+      this.startReviewPhase(room);
+      this.notifyGameStateChange(room.code);
+    }, this.reviewIntroMs);
   }
 
   finishBuildIfExpired(room) {
@@ -352,7 +575,7 @@ class RoomManager {
   }
 
   clearGameTimers(room) {
-    for (const key of ['resultTimer', 'countdownTimer', 'buildTimer']) {
+    for (const key of ['resultTimer', 'countdownTimer', 'buildTimer', 'reviewIntroTimer', 'reviewTimer']) {
       if (room.game[key] !== null) this.clearTimeoutFn(room.game[key]);
       room.game[key] = null;
     }

@@ -84,6 +84,7 @@ function createBuildBattleServer() {
       if (!result.ok) return reply(acknowledge, result);
 
       reply(acknowledge, result);
+      if (result.removedBlocks?.length) io.to(roomCode).emit('build:reset', { reason: 'new-round' });
       emitRoomState(roomCode);
     });
 
@@ -92,6 +93,17 @@ function createBuildBattleServer() {
       if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de votar.' });
 
       const result = roomManager.voteTheme(roomCode, socket.id, payload?.themeId);
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitRoomState(roomCode);
+    });
+
+    socket.on('review:vote', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de avaliar uma construção.' });
+
+      const result = roomManager.voteOnBuild(roomCode, socket.id, payload?.score);
       if (!result.ok) return reply(acknowledge, result);
 
       reply(acknowledge, result);

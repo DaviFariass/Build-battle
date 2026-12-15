@@ -94,7 +94,7 @@
       </section>
 
       <footer class="page-footer">
-        <span>VOXEL BATTLE <b>v0.5 · ETAPA 5</b></span>
+        <span>VOXEL BATTLE <b>v0.8 · ETAPAS 7 E 8</b></span>
         <span>Feito para jogar localmente no seu navegador.</span>
       </footer>
     </section>
@@ -132,6 +132,21 @@
         <div class="theme-result hidden" id="theme-result" aria-live="polite"></div>
         <div class="theme-panel-footer">
           <p id="theme-action-hint">Escolha um tema para registrar seu voto. O resultado aparece quando todos votarem.</p>
+        </div>
+      </section>
+
+      <section class="review-panel hidden" id="review-panel-lobby" aria-live="polite"></section>
+
+      <section class="results-panel hidden" id="results-panel" aria-live="polite">
+        <div class="results-heading">
+          <p class="eyebrow">RESULTADO DA BATALHA</p>
+          <h2>O pódio dos <span class="text-gradient">construtores.</span></h2>
+          <p class="results-subtitle">As avaliações foram contabilizadas. Confira os destaques da rodada!</p>
+        </div>
+        <div class="results-podium" id="results-podium"></div>
+        <div class="results-actions">
+          <p id="results-next-round-hint">Aguardando o anfitrião iniciar outra rodada.</p>
+          <button class="button button-primary hidden" id="next-round-button" type="button">Nova rodada <span>→</span></button>
         </div>
       </section>
 
@@ -187,6 +202,7 @@
         <span>TEMA DA RODADA</span>
         <strong id="world-theme-name"></strong>
       </div>
+      <section class="review-panel review-panel-world hidden" id="review-panel-world" aria-live="polite"></section>
       <div class="world-frame" id="world-frame">
         <div class="world-canvas-host" id="world-canvas-host"></div>
         <div class="world-scene-label"><span></span> MUNDO DE CONSTRUÇÃO</div>

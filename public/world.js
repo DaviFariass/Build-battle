@@ -179,7 +179,9 @@ import * as THREE from '/vendor/three.module.js';
         const depth = plot.maxZ - plot.minZ;
         const centerX = (plot.minX + plot.maxX) / 2;
         const centerZ = (plot.minZ + plot.maxZ) / 2;
-        const isMine = plot.id === buildState.ownPlotId;
+        const isReviewing = gameState?.phase === 'reviewing';
+        const isReviewTarget = isReviewing && gameState?.review?.plotId === plot.id;
+        const isMine = !isReviewing && plot.id === buildState.ownPlotId;
         const isOccupied = Boolean(plot.ownerId);
         const floorGeometry = new THREE.PlaneGeometry(width, depth);
         const floorMaterial = new THREE.MeshStandardMaterial({
@@ -198,7 +200,9 @@ import * as THREE from '/vendor/three.module.js';
         scene.add(floor);
         plotVisualObjects.push({ object: floor, geometry: floorGeometry, material: floorMaterial });
 
-        const borderColor = isMine ? 0xc6f28e : (isOccupied ? 0xe0bd79 : 0x7f9692);
+        const borderColor = isReviewing
+          ? (isReviewTarget ? 0xffd166 : 0x74847c)
+          : (isMine ? 0xc6f28e : (isOccupied ? 0xe0bd79 : 0x7f9692));
         const borderMaterial = new THREE.MeshStandardMaterial({ color: borderColor, roughness: 0.92 });
         const borderParts = [
           { x: centerX, z: plot.minZ + 0.045, sx: width, sz: 0.09 },
@@ -232,11 +236,13 @@ import * as THREE from '/vendor/three.module.js';
           context.textAlign = 'center';
           context.textBaseline = 'middle';
           context.font = 'bold 34px Arial';
-          const firstLine = isMine ? 'SEU TERRENO' : (plot.ownerName || 'TERRENO LIVRE');
+          const firstLine = isReviewing
+            ? (isReviewTarget ? 'EM AVALIAÇÃO' : 'CONSTRUÇÃO')
+            : (isMine ? 'SEU TERRENO' : (plot.ownerName || 'TERRENO LIVRE'));
           context.fillText(firstLine.slice(0, 20), 256, 47);
           context.fillStyle = '#c7d7c0';
           context.font = 'bold 22px Arial';
-          context.fillText(plot.label.toUpperCase(), 256, 91);
+          context.fillText(isReviewing ? 'AVALIAÇÃO ANÔNIMA' : plot.label.toUpperCase(), 256, 91);
         }
         const texture = new THREE.CanvasTexture(labelCanvas);
         texture.colorSpace = THREE.SRGBColorSpace;
@@ -347,6 +353,7 @@ import * as THREE from '/vendor/three.module.js';
     buildSurface.position.y = 0.006;
     scene.add(buildSurface);
     sceneObjects.push(buildSurface);
+    let gameState = buildState.game || window.voxelBuildBattle?.currentRoom?.game || null;
     addPlotVisuals(buildState.plots);
     if (plotNameLabel) plotNameLabel.textContent = ownPlot.label;
 
@@ -362,7 +369,6 @@ import * as THREE from '/vendor/three.module.js';
     ];
     const placedBlocks = new Map();
     const maxPlacedBlocks = buildState.maxBlocksPerPlayer || 500;
-    let gameState = buildState.game || window.voxelBuildBattle?.currentRoom?.game || null;
     let gameClockInterval = null;
     const maxBuildHeight = buildState.maxBuildHeight || 12;
     const raycaster = new THREE.Raycaster();
@@ -403,6 +409,8 @@ import * as THREE from '/vendor/three.module.js';
         'build-countdown': 'PREPARE-SE',
         building: 'CONSTRUINDO',
         'build-ended': 'ENCERRADO',
+        reviewing: 'AVALIANDO',
+        results: 'RESULTADO',
       };
       if (worldPhaseLabel) worldPhaseLabel.textContent = labels[phase] || 'AGUARDANDO';
 
@@ -410,16 +418,17 @@ import * as THREE from '/vendor/three.module.js';
       if (phase === 'theme-selected') deadline = gameState.resultEndsAt;
       else if (phase === 'build-countdown') deadline = gameState.countdownEndsAt;
       else if (phase === 'building') deadline = gameState.buildEndsAt;
+      else if (phase === 'reviewing') deadline = gameState.review?.endsAt;
 
       if (worldTimeLeft) {
         worldTimeLeft.textContent = deadline
           ? formatGameClock(deadline - Date.now())
-          : (phase === 'build-ended' ? '00:00' : '--:--');
+          : (phase === 'build-ended' || phase === 'results' ? '00:00' : '--:--');
       }
 
       worldFrame.classList.toggle('is-build-locked', !isBuildPhaseActive());
       worldFrame.classList.toggle('is-build-active', isBuildPhaseActive());
-      worldFrame.classList.toggle('is-build-ended', phase === 'build-ended');
+      worldFrame.classList.toggle('is-build-ended', phase === 'build-ended' || phase === 'reviewing' || phase === 'results');
 
       if (phase !== lastRenderedGamePhase) {
         lastRenderedGamePhase = phase;
@@ -428,7 +437,13 @@ import * as THREE from '/vendor/three.module.js';
           if (statusLabel) statusLabel.textContent = 'Construção liberada · 5 minutos para construir.';
         } else if (phase === 'build-ended') {
           if (buildFeedback) buildFeedback.textContent = 'Tempo encerrado! A colocação e remoção de blocos foram bloqueadas.';
-          if (statusLabel) statusLabel.textContent = 'Tempo encerrado · aguardando a próxima fase.';
+          if (statusLabel) statusLabel.textContent = 'Tempo encerrado · preparando apresentação.';
+        } else if (phase === 'reviewing') {
+          if (buildFeedback) buildFeedback.textContent = 'Apresentação anônima: observe a construção destacada e avalie pelo painel.';
+          if (statusLabel) statusLabel.textContent = 'Apresentação das construções · avaliação anônima.';
+        } else if (phase === 'results') {
+          if (buildFeedback) buildFeedback.textContent = 'Avaliações encerradas. Volte ao lobby para conferir o pódio.';
+          if (statusLabel) statusLabel.textContent = 'Resultado da rodada disponível no lobby.';
         } else if (phase === 'build-countdown') {
           if (buildFeedback) buildFeedback.textContent = `Prepare-se! A construção começa em ${worldTimeLeft?.textContent || '00:05'}.`;
           if (statusLabel) statusLabel.textContent = 'Prepare-se para construir.';
@@ -446,8 +461,16 @@ import * as THREE from '/vendor/three.module.js';
 
     function onGameStateUpdated(event) {
       if (!event?.detail) return;
+      const previousPhase = gameState?.phase;
       gameState = event.detail;
       updateGameHud();
+      if (gameState.phase === 'reviewing' && gameState.review) {
+        const reviewKey = `${gameState.review.id}:${gameState.review.index}`;
+        if (reviewKey !== lastFocusedReviewKey) focusReviewPlot(gameState.review);
+      } else if (previousPhase === 'reviewing') {
+        lastFocusedReviewKey = null;
+        addPlotVisuals(buildState.plots);
+      }
     }
 
     // O ponto da câmera representa os olhos do jogador. A colisão usa uma
@@ -561,6 +584,12 @@ import * as THREE from '/vendor/three.module.js';
       return collidesWithPlacedBlocks(justBelow);
     }
 
+    function clearAllSynchronizedBlocks() {
+      placedBlocks.forEach((mesh) => scene.remove(mesh));
+      placedBlocks.clear();
+      updateBlockCount();
+    }
+
     function updateBlockCount() {
       const ownBlockCount = [...placedBlocks.values()].filter((mesh) => mesh.userData.ownerId === socket.id).length;
       if (blockCountLabel) blockCountLabel.textContent = `${ownBlockCount}/${maxPlacedBlocks}`;
@@ -626,9 +655,14 @@ import * as THREE from '/vendor/three.module.js';
 
     function onPlotsUpdated(plots) {
       if (!Array.isArray(plots)) return;
+      buildState.plots = plots;
       addPlotVisuals(plots);
       const refreshedOwnPlot = plots.find((plot) => plot.id === buildState.ownPlotId);
       if (refreshedOwnPlot && plotNameLabel) plotNameLabel.textContent = refreshedOwnPlot.label;
+    }
+
+    function onBuildReset() {
+      clearAllSynchronizedBlocks();
     }
 
     function selectBlock(index) {
@@ -753,6 +787,7 @@ import * as THREE from '/vendor/three.module.js';
     socket.on('build:block-placed', onSynchronizedBlockPlaced);
     socket.on('build:block-removed', onSynchronizedBlockRemoved);
     socket.on('build:plots', onPlotsUpdated);
+    socket.on('build:reset', onBuildReset);
     window.addEventListener('voxel:game-state', onGameStateUpdated);
     updateGameHud();
     gameClockInterval = window.setInterval(updateGameHud, 250);
@@ -760,7 +795,27 @@ import * as THREE from '/vendor/three.module.js';
     const keys = new Set();
     let yaw = initialYaw;
     let pitch = -0.035;
+    let lastFocusedReviewKey = null;
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
+
+    function focusReviewPlot(review) {
+      const plot = buildState.plots.find((item) => item.id === review?.plotId);
+      if (!plot) return;
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+      const centerX = (plot.minX + plot.maxX) / 2;
+      const north = plot.row === 'north';
+      camera.position.set(centerX, 2.9, north ? plot.maxZ + 4.8 : plot.minZ - 4.8);
+      yaw = north ? 0 : Math.PI;
+      pitch = -0.16;
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      lastFocusedReviewKey = `${review.id}:${review.index}`;
+      addPlotVisuals(buildState.plots);
+      if (startHint) startHint.classList.add('hidden');
+      if (statusLabel) statusLabel.textContent = `Observando construção ${review.index} de ${review.total} · avaliação anônima.`;
+    }
+
+    if (gameState?.phase === 'reviewing' && gameState.review) focusReviewPlot(gameState.review);
+
     let animationFrame = 0;
     let lastTime = performance.now();
     let disposed = false;
@@ -953,6 +1008,7 @@ import * as THREE from '/vendor/three.module.js';
         socket.off('build:block-placed', onSynchronizedBlockPlaced);
         socket.off('build:block-removed', onSynchronizedBlockRemoved);
         socket.off('build:plots', onPlotsUpdated);
+        socket.off('build:reset', onBuildReset);
         clearPlotVisuals();
         sceneObjects.forEach((object) => {
           object.geometry?.dispose?.();

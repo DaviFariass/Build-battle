@@ -27,6 +27,12 @@
     worldThemeName: document.querySelector('#world-theme-name'),
     enterWorldButton: document.querySelector('#enter-world-button'),
     toast: document.querySelector('#toast'),
+    reviewPanelLobby: document.querySelector('#review-panel-lobby'),
+    reviewPanelWorld: document.querySelector('#review-panel-world'),
+    resultsPanel: document.querySelector('#results-panel'),
+    resultsPodium: document.querySelector('#results-podium'),
+    resultsNextRoundHint: document.querySelector('#results-next-round-hint'),
+    nextRoundButton: document.querySelector('#next-round-button'),
   };
 
   const state = {
@@ -39,6 +45,10 @@
     myThemeVote: null,
     themeVoteBusy: false,
     gameClockTimer: null,
+    reviewId: null,
+    myReviewVotes: new Set(),
+    reviewVoteBusy: false,
+    startingNextRound: false,
   };
 
   function setConnection(status, message) {
@@ -168,7 +178,9 @@
 
       const role = document.createElement('span');
       role.className = player.isHost ? 'player-role player-host' : 'player-role';
-      role.textContent = `${player.isHost ? '★ Anfitrião' : '● Conectado'} · ${player.plotLabel || 'Terreno'}`;
+      role.textContent = room.game?.phase === 'reviewing'
+        ? (player.isHost ? '★ Anfitrião · Participante' : '● Participante')
+        : `${player.isHost ? '★ Anfitrião' : '● Conectado'} · ${player.plotLabel || 'Terreno'}`;
 
       info.append(name, role);
       card.append(avatar, info);
@@ -215,7 +227,18 @@
     } else if (game.phase === 'build-ended') {
       elements.themePhasePill.textContent = 'TEMPO ENCERRADO';
       elements.themeVoteStatus.textContent = 'O tempo de construção terminou para todos os jogadores.';
-      elements.themeActionHint.textContent = 'Construção bloqueada. A próxima etapa do jogo será a apresentação e votação das criações.';
+      elements.themeActionHint.textContent = 'Construção bloqueada. Estamos preparando a apresentação das criações.';
+    } else if (game.phase === 'reviewing') {
+      elements.themePhasePill.textContent = 'AVALIANDO';
+      const review = game.review;
+      elements.themeVoteStatus.textContent = review
+        ? `Construção ${review.index} de ${review.total} · votos recebidos ${review.votedCount}/${review.requiredVotes}.`
+        : 'Apresentando as construções.';
+      elements.themeActionHint.textContent = 'Visite a construção destacada no mundo 3D e dê sua nota de 1 a 5. O autor permanece anônimo durante a avaliação.';
+    } else if (game.phase === 'results') {
+      elements.themePhasePill.textContent = 'RESULTADO';
+      elements.themeVoteStatus.textContent = 'A votação terminou. O pódio da rodada está pronto.';
+      elements.themeActionHint.textContent = 'Confira a classificação e aguarde o anfitrião iniciar uma nova rodada.';
     }
   }
 
@@ -227,15 +250,25 @@
       state.themeVoteId = game.voteId;
       state.myThemeVote = null;
     }
+    if (state.reviewId !== game.reviewId) {
+      state.reviewId = game.reviewId;
+      state.myReviewVotes = new Set();
+    }
 
     const phase = game.phase || 'lobby';
     const selectedTheme = game.selectedTheme;
     elements.worldThemeBanner.classList.toggle('hidden', !selectedTheme);
     elements.worldThemeName.textContent = selectedTheme ? `${selectedTheme.emoji} ${selectedTheme.name}` : '';
+    if (game.phase === 'reviewing') elements.enterWorldButton.textContent = 'Ver construção no mundo 3D →';
+    else if (game.phase === 'results') elements.enterWorldButton.textContent = 'Revisitar mundo 3D →';
+    else elements.enterWorldButton.textContent = 'Construir no mundo 3D →';
     elements.themeOptions.replaceChildren();
     elements.themeResult.replaceChildren();
     elements.themeOptions.classList.toggle('hidden', phase !== 'theme-voting');
     elements.themeResult.classList.toggle('hidden', phase === 'lobby' || phase === 'theme-voting');
+    elements.reviewPanelLobby.classList.toggle('hidden', phase !== 'reviewing');
+    elements.reviewPanelWorld.classList.toggle('hidden', phase !== 'reviewing');
+    elements.resultsPanel.classList.toggle('hidden', phase !== 'results');
 
     if (phase === 'lobby') {
       elements.themePhasePill.textContent = 'PREPARANDO';
@@ -309,7 +342,154 @@
     }
 
     updateGamePhaseLabels(room);
+    renderReviewPanels(room);
+    renderResultsPanel(room);
     window.dispatchEvent(new CustomEvent('voxel:game-state', { detail: game }));
+  }
+
+  function createReviewPanelContent(container, room, isWorldPanel) {
+    const game = room?.game;
+    const review = game?.review;
+    container.replaceChildren();
+    if (!review) return;
+
+    const currentPlayer = room.players.find((player) => player.id === state.socket?.id);
+    const isRoundParticipant = Boolean(currentPlayer && review.participantPlotIds?.includes(currentPlayer.plotId));
+    const isOwnBuild = currentPlayer?.plotId === review.plotId;
+    const alreadyVoted = state.myReviewVotes.has(review.plotId);
+
+    const heading = document.createElement('div');
+    heading.className = 'review-heading';
+    const kicker = document.createElement('p');
+    kicker.className = 'eyebrow';
+    kicker.textContent = 'APRESENTAÇÃO ANÔNIMA';
+    const title = document.createElement('h2');
+    title.textContent = `Construção ${review.index} de ${review.total}`;
+    const subtitle = document.createElement('p');
+    subtitle.className = 'review-subtitle';
+    subtitle.textContent = `Observe o terreno destacado no mundo 3D. O nome de quem construiu não será mostrado durante a votação.`;
+    heading.append(kicker, title, subtitle);
+
+    const status = document.createElement('div');
+    status.className = 'review-status';
+    status.textContent = `Votos recebidos: ${review.votedCount}/${review.requiredVotes}`;
+    const timer = document.createElement('strong');
+    timer.className = 'review-countdown';
+    timer.dataset.reviewTimer = 'true';
+    timer.textContent = formatClock(review.endsAt - Date.now());
+    status.append(timer);
+
+    const message = document.createElement('p');
+    message.className = 'review-message';
+    const controls = document.createElement('div');
+    controls.className = 'review-rating-controls';
+
+    if (!isRoundParticipant) {
+      message.textContent = 'Você entrou depois do início desta rodada e não participa da avaliação. Aguarde o resultado.';
+    } else if (isOwnBuild) {
+      message.textContent = 'Esta é sua construção. Você não pode votar nela; aguarde os outros participantes.';
+    } else if (alreadyVoted) {
+      message.textContent = 'Sua nota foi registrada. Aguarde os outros jogadores para avançar à próxima construção.';
+    } else {
+      message.textContent = 'Qual nota esta construção merece?';
+      const ratings = [
+        { score: 1, label: 'Terrível' },
+        { score: 2, label: 'Fraca' },
+        { score: 3, label: 'Legal' },
+        { score: 4, label: 'Incrível' },
+        { score: 5, label: 'Lendária' },
+      ];
+      ratings.forEach(({ score, label }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'review-rating-button';
+        button.disabled = state.reviewVoteBusy || !isRoundParticipant || isOwnBuild || alreadyVoted;
+        button.innerHTML = `<strong>${'★'.repeat(score)}</strong><span>${score} · ${label}</span>`;
+        button.addEventListener('click', () => castBuildVote(score));
+        controls.append(button);
+      });
+    }
+
+    container.append(heading, status, message, controls);
+    container.classList.toggle('review-panel-in-world', isWorldPanel);
+  }
+
+  function renderReviewPanels(room) {
+    if (room?.game?.phase !== 'reviewing') return;
+    createReviewPanelContent(elements.reviewPanelLobby, room, false);
+    createReviewPanelContent(elements.reviewPanelWorld, room, true);
+  }
+
+  async function castBuildVote(score) {
+    const review = state.currentRoom?.game?.review;
+    if (!review || state.reviewVoteBusy || state.myReviewVotes.has(review.plotId)) return;
+    state.reviewVoteBusy = true;
+    renderReviewPanels(state.currentRoom);
+    try {
+      const response = await send('review:vote', { score });
+      state.myReviewVotes.add(review.plotId);
+      if (response.game && state.currentRoom) state.currentRoom.game = response.game;
+      showToast('Avaliação registrada!');
+    } catch (error) {
+      setFeedback(elements.lobbyFeedback, error.message);
+    } finally {
+      state.reviewVoteBusy = false;
+      if (state.currentRoom) renderRoom(state.currentRoom);
+    }
+  }
+
+  function renderResultsPanel(room) {
+    const game = room?.game;
+    if (game?.phase !== 'results') return;
+    elements.resultsPodium.replaceChildren();
+    const medals = ['🥇', '🥈', '🥉'];
+    const labels = ['1º LUGAR', '2º LUGAR', '3º LUGAR'];
+    (game.results || []).slice(0, 3).forEach((result, index) => {
+      const card = document.createElement('article');
+      card.className = `podium-card podium-place-${index + 1}`;
+      const medal = document.createElement('span');
+      medal.className = 'podium-medal';
+      medal.textContent = medals[index];
+      const place = document.createElement('span');
+      place.className = 'podium-place';
+      place.textContent = labels[index];
+      const name = document.createElement('strong');
+      name.className = 'podium-player-name';
+      name.textContent = result.playerName;
+      const score = document.createElement('span');
+      score.className = 'podium-score';
+      score.textContent = `${Number(result.averageScore).toFixed(2)} / 5`;
+      const votes = document.createElement('small');
+      votes.textContent = `${result.votesReceived} avaliação(ões) · ${result.totalScore} pontos`;
+      card.append(medal, place, name, score, votes);
+      elements.resultsPodium.append(card);
+    });
+
+    const isHost = room.hostId === state.socket?.id;
+    elements.nextRoundButton.classList.toggle('hidden', !isHost);
+    elements.nextRoundButton.disabled = state.startingNextRound;
+    elements.nextRoundButton.textContent = state.startingNextRound ? 'Iniciando...' : 'Nova rodada →';
+    elements.resultsNextRoundHint.textContent = isHost
+      ? 'Quando estiverem prontos, inicie uma nova votação de tema.'
+      : 'Aguardando o anfitrião iniciar a próxima rodada.';
+  }
+
+  async function startNextRound() {
+    if (state.startingNextRound) return;
+    state.startingNextRound = true;
+    renderResultsPanel(state.currentRoom);
+    try {
+      const response = await send('theme:start');
+      if (state.currentRoom && response.game) state.currentRoom.game = response.game;
+      state.myReviewVotes.clear();
+      renderRoom(state.currentRoom);
+      showToast('Nova votação iniciada!');
+    } catch (error) {
+      setFeedback(elements.lobbyFeedback, error.message);
+    } finally {
+      state.startingNextRound = false;
+      if (state.currentRoom) renderRoom(state.currentRoom);
+    }
   }
 
   async function castThemeVote(themeId) {
@@ -398,6 +578,7 @@
   });
   elements.leaveRoomButton.addEventListener('click', leaveRoom);
   elements.copyCodeButton.addEventListener('click', copyRoomCode);
+  elements.nextRoundButton.addEventListener('click', startNextRound);
 
   try {
     const savedName = localStorage.getItem('voxel-build-battle-player-name');
@@ -417,6 +598,12 @@
   connect();
   updateActionAvailability();
   state.gameClockTimer = window.setInterval(() => {
-    if (state.currentRoom?.game) updateGamePhaseLabels(state.currentRoom);
+    if (state.currentRoom?.game) {
+      updateGamePhaseLabels(state.currentRoom);
+      document.querySelectorAll('[data-review-timer]').forEach((node) => {
+        const endsAt = state.currentRoom.game.review?.endsAt;
+        node.textContent = endsAt ? formatClock(endsAt - Date.now()) : '00:00';
+      });
+    }
   }, 250);
 })();
