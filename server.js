@@ -17,8 +17,6 @@ function createBuildBattleServer() {
 
   app.disable('x-powered-by');
   app.use(express.static(path.join(__dirname, 'public')));
-
-  // Serve Three.js from node_modules so the game has no runtime CDN dependency.
   app.use('/vendor', express.static(path.join(__dirname, 'node_modules', 'three', 'build')));
 
   app.get('/api/health', (_request, response) => {
@@ -45,6 +43,7 @@ function createBuildBattleServer() {
       socket.join(result.room.code);
       reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code) });
       emitRoomState(result.room.code);
+      emitBuildPlots(result.room.code);
     });
 
     socket.on('room:join', (payload, acknowledge) => {
@@ -59,6 +58,7 @@ function createBuildBattleServer() {
       socket.join(result.room.code);
       reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code) });
       emitRoomState(result.room.code);
+      emitBuildPlots(result.room.code);
     });
 
     socket.on('room:leave', (_payload, acknowledge) => {
@@ -67,23 +67,91 @@ function createBuildBattleServer() {
 
       socket.leave(oldCode);
       socket.data.roomCode = null;
-      roomManager.removePlayer(socket.id);
+      const departure = roomManager.removePlayer(socket.id);
       reply(acknowledge, { ok: true });
-      emitRoomState(oldCode);
+      if (departure && !departure.deleted) {
+        emitRemovedBlocks(oldCode, departure.removedBlocks);
+        emitRoomState(oldCode);
+        emitBuildPlots(oldCode);
+      }
+    });
+
+    socket.on('theme:start', (_payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de iniciar a votação.' });
+
+      const result = roomManager.startThemeVote(roomCode, socket.id);
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitRoomState(roomCode);
+    });
+
+    socket.on('theme:vote', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de votar.' });
+
+      const result = roomManager.voteTheme(roomCode, socket.id, payload?.themeId);
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitRoomState(roomCode);
+    });
+
+    socket.on('build:request-state', (_payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de abrir seu terreno.' });
+      const result = roomManager.getBuildState(roomCode, socket.id);
+      reply(acknowledge, result);
+    });
+
+    socket.on('build:place', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de construir.' });
+
+      const result = roomManager.placeBlock(roomCode, socket.id, payload);
+      if (!result.ok) return reply(acknowledge, result);
+
+      io.to(roomCode).emit('build:block-placed', result.block);
+      reply(acknowledge, { ok: true, block: result.block });
+    });
+
+    socket.on('build:remove', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de remover blocos.' });
+
+      const result = roomManager.removeBlock(roomCode, socket.id, payload);
+      if (!result.ok) return reply(acknowledge, result);
+
+      io.to(roomCode).emit('build:block-removed', result.block);
+      reply(acknowledge, { ok: true, block: result.block });
     });
 
     socket.on('disconnect', () => {
       const oldCode = socket.data.roomCode;
       if (!oldCode) return;
       socket.data.roomCode = null;
-      roomManager.removePlayer(socket.id);
-      emitRoomState(oldCode);
+      const departure = roomManager.removePlayer(socket.id);
+      if (departure && !departure.deleted) {
+        emitRemovedBlocks(oldCode, departure.removedBlocks);
+        emitRoomState(oldCode);
+        emitBuildPlots(oldCode);
+      }
     });
   });
 
   function emitRoomState(code) {
     const state = roomManager.getPublicState(code);
     if (state) io.to(code).emit('room:state', state);
+  }
+
+  function emitBuildPlots(code) {
+    const plots = roomManager.getPublicPlots(code);
+    if (plots.length) io.to(code).emit('build:plots', plots);
+  }
+
+  function emitRemovedBlocks(code, blocks) {
+    for (const block of blocks ?? []) io.to(code).emit('build:block-removed', block);
   }
 
   return { app, httpServer, io, roomManager };

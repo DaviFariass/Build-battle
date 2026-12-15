@@ -94,7 +94,7 @@
       </section>
 
       <footer class="page-footer">
-        <span>VOXEL BATTLE <b>v0.3 · ETAPA 3</b></span>
+        <span>VOXEL BATTLE <b>v0.5 · ETAPA 5</b></span>
         <span>Feito para jogar localmente no seu navegador.</span>
       </footer>
     </section>
@@ -109,7 +109,7 @@
         <div>
           <p class="eyebrow">O PONTO DE ENCONTRO</p>
           <h1 id="lobby-title">Lobby da <span class="text-gradient">batalha.</span></h1>
-          <p class="hero-description">Chame seus amigos e preparem as ideias. O mundo 3D já permite explorar e experimentar a construção com blocos.</p>
+          <p class="hero-description">Chame seus amigos e preparem as ideias. Cada participante tem um terreno próprio. As construções aparecem em tempo real para todos os jogadores da sala.</p>
         </div>
         <div class="room-code-card">
           <span class="code-label">CÓDIGO DA SALA</span>
@@ -117,6 +117,23 @@
           <button class="copy-button" id="copy-code-button" type="button">▢ Copiar código</button>
         </div>
       </div>
+
+      <section class="theme-panel" aria-labelledby="theme-panel-title">
+        <div class="theme-panel-heading">
+          <div>
+            <p class="eyebrow">VOTAÇÃO DA RODADA</p>
+            <h2 id="theme-panel-title">Qual será o <span class="text-gradient">tema?</span></h2>
+            <p class="theme-panel-description">Assim que entrar na sala, escolha um dos três temas. Depois do seu voto, aguarde os outros jogadores.</p>
+          </div>
+          <span class="theme-phase-pill" id="theme-phase-pill">AGUARDANDO</span>
+        </div>
+        <div class="theme-vote-status" id="theme-vote-status" role="status" aria-live="polite">A votação ainda não começou.</div>
+        <div class="theme-options hidden" id="theme-options" aria-label="Opções de tema"></div>
+        <div class="theme-result hidden" id="theme-result" aria-live="polite"></div>
+        <div class="theme-panel-footer">
+          <p id="theme-action-hint">Escolha um tema para registrar seu voto. O resultado aparece quando todos votarem.</p>
+        </div>
+      </section>
 
       <div class="lobby-content-grid">
         <section class="players-panel">
@@ -144,6 +161,9 @@
           <button class="button button-primary world-launch-button" id="enter-world-button" type="button">Construir no mundo 3D <span>→</span></button>
         </aside>
       </div>
+
+
+
       <p class="feedback-message lobby-feedback" id="lobby-feedback" role="status" aria-live="polite"></p>
     </section>
 
@@ -154,27 +174,32 @@
       </div>
       <div class="world-intro">
         <div>
-          <p class="eyebrow">MODO CRIATIVO LOCAL</p>
+          <p class="eyebrow">TERRENOS MULTIPLAYER</p>
           <h1 id="world-title">Hora de <span class="text-gradient">construir.</span></h1>
-          <p class="hero-description">Escolha um bloco na hotbar, mire no terreno e construa. Sua área de criação cobre o chão inteiro do cenário.</p>
+          <p class="hero-description">Cada jogador tem um terreno individual. Construa nele e acompanhe as criações dos outros participantes em tempo real.</p>
         </div>
         <div class="world-status-card">
           <span class="code-label">CONSTRUÇÃO</span>
-          <strong id="world-status">Clique esquerdo: colocar · direito: remover</strong>
+          <strong id="world-status">Seu terreno e as construções da sala estão sincronizados</strong>
         </div>
+      </div>
+      <div class="world-theme-banner hidden" id="world-theme-banner">
+        <span>TEMA DA RODADA</span>
+        <strong id="world-theme-name"></strong>
       </div>
       <div class="world-frame" id="world-frame">
         <div class="world-canvas-host" id="world-canvas-host"></div>
         <div class="world-scene-label"><span></span> MUNDO DE CONSTRUÇÃO</div>
         <div class="world-build-hud">
-          <span>BLOCOS <strong id="world-block-count">0/500</strong></span>
+          <span>TERRENO <strong id="world-plot-name">Terreno</strong></span>
+          <span>SEUS BLOCOS <strong id="world-block-count">0/500</strong></span>
           <span>SELECIONADO <strong id="selected-block-name">Grama</strong></span>
           <span>MODO <strong id="world-movement-mode">A PÉ</strong></span>
         </div>
         <div class="world-crosshair" aria-hidden="true"></div>
         <div class="world-start-hint" id="world-start-hint">
-          <span class="hint-kicker">SEU MUNDO ESTÁ PRONTO</span>
-          <strong>Clique para construir</strong>
+          <span class="hint-kicker">SEU TERRENO ESTÁ PRONTO</span>
+          <strong>Clique para entrar no seu terreno</strong>
           <span>WASD para andar · mouse para mirar · F alterna voo · Espaço pula/sobe · Ctrl desce durante o voo.</span>
         </div>
         <div class="world-build-feedback" id="build-feedback" aria-live="polite">Selecionado: Grama</div>
@@ -201,7 +226,7 @@
           <span><b>ESC</b> Cursor</span>
         </div>
       </div>
-      <p class="world-footnote">Construção local com 8 materiais, até 500 blocos e altura máxima de 12 blocos. O jogador colide com os blocos colocados. Pressione F para alternar o voo; no voo, Espaço sobe e Ctrl desce. Fora do voo, Espaço pula e a gravidade mantém o jogador apoiado no chão ou sobre blocos.</p>
+      <p class="world-footnote">Cada jogador recebe um terreno individual de 8 × 8 blocos. Colocações e remoções são validadas pelo servidor local e sincronizadas com a sala. Cada terreno permite até 500 blocos e altura máxima de 12 blocos. O jogador só pode alterar os blocos do próprio terreno.</p>
     </section>
   </main>
 

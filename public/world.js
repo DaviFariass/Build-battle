@@ -14,15 +14,40 @@ import * as THREE from '/vendor/three.module.js';
   const blockCountLabel = document.querySelector('#world-block-count');
   const movementModeLabel = document.querySelector('#world-movement-mode');
   const buildFeedback = document.querySelector('#build-feedback');
+  const plotNameLabel = document.querySelector('#world-plot-name');
+  const lobbyFeedback = document.querySelector('#lobby-feedback');
 
   if (!lobbyView || !worldView || !enterButton || !exitButton || !canvasHost) return;
 
   let activeWorld = null;
 
-  enterButton.addEventListener('click', () => {
-    lobbyView.classList.add('hidden');
-    worldView.classList.remove('hidden');
-    activeWorld = createWorld();
+  enterButton.addEventListener('click', async () => {
+    const socket = window.voxelBuildBattle?.socket;
+    if (!socket?.connected) {
+      if (lobbyFeedback) lobbyFeedback.textContent = 'Conecte-se novamente à sala antes de abrir os terrenos.';
+      return;
+    }
+
+    enterButton.disabled = true;
+    const originalLabel = enterButton.textContent;
+    enterButton.textContent = 'Carregando terrenos...';
+    try {
+      const response = await new Promise((resolve, reject) => {
+        socket.timeout(7000).emit('build:request-state', {}, (timeoutError, result) => {
+          if (timeoutError) return reject(new Error('O servidor demorou para carregar os terrenos.'));
+          if (!result?.ok) return reject(new Error(result?.error || 'Não foi possível carregar seu terreno.'));
+          resolve(result);
+        });
+      });
+      lobbyView.classList.add('hidden');
+      worldView.classList.remove('hidden');
+      activeWorld = createWorld(response.state);
+    } catch (error) {
+      if (lobbyFeedback) lobbyFeedback.textContent = error.message;
+    } finally {
+      enterButton.disabled = false;
+      enterButton.textContent = originalLabel;
+    }
   });
 
   exitButton.addEventListener('click', () => {
@@ -32,7 +57,15 @@ import * as THREE from '/vendor/three.module.js';
     lobbyView.classList.remove('hidden');
   });
 
-  function createWorld() {
+  function createWorld(buildState) {
+    const socket = window.voxelBuildBattle?.socket;
+    const ownPlot = buildState?.plots?.find((plot) => plot.id === buildState.ownPlotId);
+    if (!socket?.connected || !ownPlot) {
+      if (lobbyFeedback) lobbyFeedback.textContent = 'Não foi possível identificar seu terreno nesta sala.';
+      worldView.classList.add('hidden');
+      lobbyView.classList.remove('hidden');
+      return { dispose() {} };
+    }
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -58,7 +91,11 @@ import * as THREE from '/vendor/three.module.js';
     scene.fog = new THREE.Fog(skyColor, 29, 61);
 
     const camera = new THREE.PerspectiveCamera(73, 1, 0.1, 100);
-    camera.position.set(0, 1.7, 10);
+    const ownPlotCenterX = (ownPlot.minX + ownPlot.maxX) / 2;
+    const isNorthPlot = ownPlot.row === 'north';
+    const spawnZ = isNorthPlot ? ownPlot.maxZ + 1.9 : ownPlot.minZ - 1.9;
+    const initialYaw = isNorthPlot ? 0 : Math.PI;
+    camera.position.set(ownPlotCenterX, 1.7, spawnZ);
     camera.rotation.order = 'YXZ';
 
     const hemisphere = new THREE.HemisphereLight(0xe6f7ff, 0x6c8053, 2.05);
@@ -92,6 +129,7 @@ import * as THREE from '/vendor/three.module.js';
     };
     const cubeGeometry = new THREE.BoxGeometry(1, 1, 1);
     const sceneObjects = [];
+    const plotVisualObjects = [];
 
     function addCube(x, y, z, material, scale = [1, 1, 1], castShadow = true) {
       const mesh = new THREE.Mesh(cubeGeometry, material);
@@ -119,10 +157,101 @@ import * as THREE from '/vendor/three.module.js';
       return batch;
     }
 
-    // Camada de grama e terra: blocos instanciados para manter boa performance.
+    const plotFloorColors = [0x9acb72, 0x91c4a0, 0x8fc0ca, 0xb9c98a, 0xc9bb81, 0xa8b5d0, 0xc6a78e, 0xa8c8ad];
+
+    function clearPlotVisuals() {
+      plotVisualObjects.forEach(({ object, geometry, material, texture }) => {
+        if (object) scene.remove(object);
+        geometry?.dispose?.();
+        material?.map?.dispose?.();
+        material?.dispose?.();
+        if (texture && texture !== material?.map) texture.dispose?.();
+      });
+      plotVisualObjects.length = 0;
+    }
+
+    function addPlotVisuals(plots) {
+      clearPlotVisuals();
+      plots.forEach((plot) => {
+        const width = plot.maxX - plot.minX;
+        const depth = plot.maxZ - plot.minZ;
+        const centerX = (plot.minX + plot.maxX) / 2;
+        const centerZ = (plot.minZ + plot.maxZ) / 2;
+        const isMine = plot.id === buildState.ownPlotId;
+        const isOccupied = Boolean(plot.ownerId);
+        const floorGeometry = new THREE.PlaneGeometry(width, depth);
+        const floorMaterial = new THREE.MeshStandardMaterial({
+          color: plotFloorColors[plot.index] ?? 0x9acb72,
+          roughness: 1,
+          transparent: true,
+          opacity: isMine ? 0.34 : 0.2,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        });
+        const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.set(centerX, 0.018, centerZ);
+        floor.receiveShadow = true;
+        scene.add(floor);
+        plotVisualObjects.push({ object: floor, geometry: floorGeometry, material: floorMaterial });
+
+        const borderColor = isMine ? 0xc6f28e : (isOccupied ? 0xe0bd79 : 0x7f9692);
+        const borderMaterial = new THREE.MeshStandardMaterial({ color: borderColor, roughness: 0.92 });
+        const borderParts = [
+          { x: centerX, z: plot.minZ + 0.045, sx: width, sz: 0.09 },
+          { x: centerX, z: plot.maxZ - 0.045, sx: width, sz: 0.09 },
+          { x: plot.minX + 0.045, z: centerZ, sx: 0.09, sz: depth },
+          { x: plot.maxX - 0.045, z: centerZ, sx: 0.09, sz: depth },
+        ];
+        borderParts.forEach((part) => {
+          const geometry = new THREE.BoxGeometry(part.sx, 0.16, part.sz);
+          const mesh = new THREE.Mesh(geometry, borderMaterial);
+          mesh.position.set(part.x, 0.08, part.z);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          scene.add(mesh);
+          plotVisualObjects.push({ object: mesh, geometry });
+        });
+        // O material das quatro bordas é compartilhado e descartado uma única vez.
+        plotVisualObjects.push({ object: null, material: borderMaterial });
+
+        const labelCanvas = document.createElement('canvas');
+        labelCanvas.width = 512;
+        labelCanvas.height = 128;
+        const context = labelCanvas.getContext('2d');
+        if (context) {
+          context.fillStyle = isMine ? 'rgba(24, 48, 30, 0.94)' : 'rgba(20, 34, 29, 0.9)';
+          context.fillRect(0, 0, labelCanvas.width, labelCanvas.height);
+          context.strokeStyle = isMine ? '#c6f28e' : (isOccupied ? '#e0bd79' : '#91aaa3');
+          context.lineWidth = 8;
+          context.strokeRect(4, 4, labelCanvas.width - 8, labelCanvas.height - 8);
+          context.fillStyle = '#f4f7ed';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.font = 'bold 34px Arial';
+          const firstLine = isMine ? 'SEU TERRENO' : (plot.ownerName || 'TERRENO LIVRE');
+          context.fillText(firstLine.slice(0, 20), 256, 47);
+          context.fillStyle = '#c7d7c0';
+          context.font = 'bold 22px Arial';
+          context.fillText(plot.label.toUpperCase(), 256, 91);
+        }
+        const texture = new THREE.CanvasTexture(labelCanvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        const labelMaterial = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+        const labelGeometry = new THREE.PlaneGeometry(3.6, 0.9);
+        const label = new THREE.Mesh(labelGeometry, labelMaterial);
+        label.position.set(centerX, 2.15, plot.row === 'north' ? plot.maxZ + 0.16 : plot.minZ - 0.16);
+        if (plot.row === 'south') label.rotation.y = Math.PI;
+        scene.add(label);
+        plotVisualObjects.push({ object: label, geometry: labelGeometry, material: labelMaterial, texture });
+      });
+    }
+
+    // Camada de grama e terra: ilha de 40 × 32 blocos, instanciada para manter a performance.
     const grassPositions = [];
     const dirtPositions = [];
-    for (let x = -16; x < 16; x += 1) {
+    for (let x = -20; x < 20; x += 1) {
       for (let z = -16; z < 16; z += 1) {
         grassPositions.push([x + 0.5, -0.5, z + 0.5]);
         dirtPositions.push([x + 0.5, -1.5, z + 0.5]);
@@ -158,23 +287,22 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     [
-      [-12, -11, 1], [-8, -14, 0.85], [11, -13, 1.05], [14, -7, 0.9],
-      [-14, 1, 0.9], [13, 3, 1.05], [-12, 12, 1.05], [11, 13, 0.9],
+      [-14, 0, 0.9], [14, 0, 1.05], [-10, 0, 0.65], [10, 0, 0.65],
     ].forEach(([x, z, size]) => addTree(x, z, size));
 
     // Pedras decorativas nas bordas, sem bloquear a área central.
     [
-      [-7, 0, -12, 1.25], [7, 0, -13, 1.45], [-14, 0, -5, 1],
-      [14, 0, 8, 1.2], [-8, 0, 13, 0.9], [6, 0, 14, 1.1],
+      [-18, 0, -3, 1.1], [18, 0, 3, 1.1], [-7, 0, 0, 0.85],
+      [7, 0, 0, 0.85], [-8, 0, 14, 0.9], [6, 0, 14, 1.1],
     ].forEach(([x, y, z, size]) => {
       addCube(x, y + 0.35 * size, z, shared.stone, [0.95 * size, 0.7 * size, 0.85 * size]);
     });
 
     // Pequenos tufos de flores para dar escala ao terreno.
     const flowerSpots = [
-      [-5, 5, shared.flowerYellow], [5, 7, shared.flowerBlue],
-      [-9, -3, shared.flowerBlue], [8, -5, shared.flowerYellow],
-      [-6, 11, shared.flowerYellow], [7, 11, shared.flowerBlue],
+      [-5, 5, shared.flowerYellow], [5, 4, shared.flowerBlue],
+      [-9, -3, shared.flowerBlue], [8, -4, shared.flowerYellow],
+      [-5, -4, shared.flowerYellow], [8, 4, shared.flowerBlue],
     ];
     flowerSpots.forEach(([x, z, material]) => {
       addCube(x, 0.18, z, shared.leavesLight, [0.16, 0.36, 0.16]);
@@ -203,9 +331,9 @@ import * as THREE from '/vendor/three.module.js';
     scene.add(sunMesh);
     sceneObjects.push(sunMesh);
 
-    // Área de construção: terreno inteiro (32 x 32 blocos), limitada à ilha.
+    // Área de construção: piso de 40 × 32 blocos; o servidor restringe cada jogador ao próprio terreno.
     // O material não desenha pixels; a superfície existe para detectar o chão com Raycaster.
-    const buildSurfaceGeometry = new THREE.PlaneGeometry(32, 32);
+    const buildSurfaceGeometry = new THREE.PlaneGeometry(40, 32);
     const buildSurfaceMaterial = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       colorWrite: false,
@@ -217,6 +345,8 @@ import * as THREE from '/vendor/three.module.js';
     buildSurface.position.y = 0.006;
     scene.add(buildSurface);
     sceneObjects.push(buildSurface);
+    addPlotVisuals(buildState.plots);
+    if (plotNameLabel) plotNameLabel.textContent = ownPlot.label;
 
     const blockTypes = [
       { id: 'grass', name: 'Grama', color: '#75ad4e', material: new THREE.MeshStandardMaterial({ color: 0x75ad4e, roughness: 1 }) },
@@ -229,8 +359,8 @@ import * as THREE from '/vendor/three.module.js';
       { id: 'glass', name: 'Vidro', color: '#9bdae4', material: new THREE.MeshStandardMaterial({ color: 0x9bdae4, roughness: 0.18, metalness: 0, transparent: true, opacity: 0.48 }) },
     ];
     const placedBlocks = new Map();
-    const maxPlacedBlocks = 500;
-    const maxBuildHeight = 12;
+    const maxPlacedBlocks = buildState.maxBlocksPerPlayer || 500;
+    const maxBuildHeight = buildState.maxBuildHeight || 12;
     const raycaster = new THREE.Raycaster();
     raycaster.far = 8;
     const screenCenter = new THREE.Vector2(0, 0);
@@ -317,7 +447,7 @@ import * as THREE from '/vendor/three.module.js';
       if (!amount) return true;
       const nextPosition = camera.position.clone();
       nextPosition[axis] += amount;
-      nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, -15, 15);
+      nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, -19, 19);
       nextPosition.z = THREE.MathUtils.clamp(nextPosition.z, -15, 15);
       if (collidesWithPlacedBlocks(nextPosition)) return false;
       camera.position[axis] = nextPosition[axis];
@@ -361,8 +491,75 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     function updateBlockCount() {
-      if (blockCountLabel) blockCountLabel.textContent = `${placedBlocks.size}/${maxPlacedBlocks}`;
+      const ownBlockCount = [...placedBlocks.values()].filter((mesh) => mesh.userData.ownerId === socket.id).length;
+      if (blockCountLabel) blockCountLabel.textContent = `${ownBlockCount}/${maxPlacedBlocks}`;
     }
+
+    function isCellInsideOwnPlot(cell) {
+      return cell.x >= ownPlot.minX && cell.x < ownPlot.maxX
+        && cell.z >= ownPlot.minZ && cell.z < ownPlot.maxZ;
+    }
+
+    function addSynchronizedBlock(blockData) {
+      if (!blockData || !Number.isSafeInteger(blockData.x) || !Number.isSafeInteger(blockData.y)
+        || !Number.isSafeInteger(blockData.z) || placedBlocks.has(cellKey(blockData))) return;
+      const block = blockTypes.find((item) => item.id === blockData.blockType);
+      if (!block) return;
+      const cell = { x: blockData.x, y: blockData.y, z: blockData.z };
+      const mesh = new THREE.Mesh(cubeGeometry, block.material);
+      mesh.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.grid = cell;
+      mesh.userData.ownerId = blockData.ownerId;
+      mesh.userData.ownerName = blockData.ownerName || '';
+      scene.add(mesh);
+      placedBlocks.set(cellKey(cell), mesh);
+      updateBlockCount();
+    }
+
+    function removeSynchronizedBlock(blockData) {
+      if (!blockData) return;
+      const key = cellKey(blockData);
+      const mesh = placedBlocks.get(key);
+      if (!mesh) return;
+      scene.remove(mesh);
+      placedBlocks.delete(key);
+      updateBlockCount();
+    }
+
+    function emitBuildAction(eventName, payload, successMessage) {
+      socket.timeout(5000).emit(eventName, payload, (timeoutError, response) => {
+        if (timeoutError) {
+          if (buildFeedback) buildFeedback.textContent = 'O servidor não respondeu. Verifique sua conexão.';
+          return;
+        }
+        if (!response?.ok) {
+          if (buildFeedback) buildFeedback.textContent = response?.error || 'A ação não foi aceita pelo servidor.';
+          return;
+        }
+        if (buildFeedback) buildFeedback.textContent = successMessage;
+      });
+    }
+
+    function onSynchronizedBlockPlaced(blockData) {
+      addSynchronizedBlock(blockData);
+      if (blockData?.ownerId !== socket.id && buildFeedback) {
+        buildFeedback.textContent = `${blockData.ownerName || 'Outro jogador'} construiu no próprio terreno.`;
+      }
+    }
+
+    function onSynchronizedBlockRemoved(blockData) {
+      removeSynchronizedBlock(blockData);
+    }
+
+    function onPlotsUpdated(plots) {
+      if (!Array.isArray(plots)) return;
+      addPlotVisuals(plots);
+      const refreshedOwnPlot = plots.find((plot) => plot.id === buildState.ownPlotId);
+      if (refreshedOwnPlot && plotNameLabel) plotNameLabel.textContent = refreshedOwnPlot.label;
+    }
+
     function selectBlock(index) {
       selectedBlockIndex = (index + blockTypes.length) % blockTypes.length;
       const selected = blockTypes[selectedBlockIndex];
@@ -396,13 +593,15 @@ import * as THREE from '/vendor/three.module.js';
         cell = { x: base.x + normal.x, y: base.y + normal.y, z: base.z + normal.z };
       }
 
-      if (cell.x < -16 || cell.x >= 16 || cell.z < -16 || cell.z >= 16) return null;
+      if (!isCellInsideOwnPlot(cell)) return null;
       if (cell.y < 0 || cell.y >= maxBuildHeight) return null;
       return { cell, hit };
     }
 
     function canPlaceCell(cell) {
-      if (placedBlocks.has(cellKey(cell)) || placedBlocks.size >= maxPlacedBlocks) return false;
+      if (!isCellInsideOwnPlot(cell)) return false;
+      const ownBlockCount = [...placedBlocks.values()].filter((mesh) => mesh.userData.ownerId === socket.id).length;
+      if (placedBlocks.has(cellKey(cell)) || ownBlockCount >= maxPlacedBlocks) return false;
       // Não permite criar um bloco atravessando o corpo do jogador.
       if (playerIntersectsCell(cell, camera.position)) return false;
       return true;
@@ -425,27 +624,20 @@ import * as THREE from '/vendor/three.module.js';
     function placeSelectedBlock() {
       const target = getBuildTarget();
       if (!target) {
-        if (buildFeedback) buildFeedback.textContent = 'Aponte para o chão ou para outro bloco.';
+        if (buildFeedback) buildFeedback.textContent = 'Aponte para uma área livre do seu próprio terreno.';
         return;
       }
       const { cell } = target;
       if (!canPlaceCell(cell)) {
-        if (buildFeedback) buildFeedback.textContent = placedBlocks.size >= maxPlacedBlocks
-          ? `Limite de ${maxPlacedBlocks} blocos atingido.`
+        const ownBlockCount = [...placedBlocks.values()].filter((mesh) => mesh.userData.ownerId === socket.id).length;
+        if (buildFeedback) buildFeedback.textContent = ownBlockCount >= maxPlacedBlocks
+          ? `Limite de ${maxPlacedBlocks} blocos no seu terreno atingido.`
           : 'Esse espaço não está disponível.';
         return;
       }
 
       const block = blockTypes[selectedBlockIndex];
-      const mesh = new THREE.Mesh(cubeGeometry, block.material);
-      mesh.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.grid = cell;
-      scene.add(mesh);
-      placedBlocks.set(cellKey(cell), mesh);
-      updateBlockCount();
-      if (buildFeedback) buildFeedback.textContent = `${block.name} colocado.`;
+      emitBuildAction('build:place', { ...cell, blockType: block.id }, `${block.name} colocado e sincronizado.`);
     }
 
     function removeTargetedBlock() {
@@ -458,10 +650,11 @@ import * as THREE from '/vendor/three.module.js';
       const mesh = hits[0].object;
       const cell = mesh.userData.grid;
       if (!cell) return;
-      scene.remove(mesh);
-      placedBlocks.delete(cellKey(cell));
-      updateBlockCount();
-      if (buildFeedback) buildFeedback.textContent = 'Bloco removido.';
+      if (mesh.userData.ownerId !== socket.id) {
+        if (buildFeedback) buildFeedback.textContent = 'Você só pode remover blocos do seu próprio terreno.';
+        return;
+      }
+      emitBuildAction('build:remove', cell, 'Remoção sincronizada com a sala.');
     }
 
     if (hotbar) {
@@ -470,11 +663,17 @@ import * as THREE from '/vendor/three.module.js';
       });
     }
     selectBlock(0);
+    buildState.blocks.forEach(addSynchronizedBlock);
     updateBlockCount();
 
+    socket.on('build:block-placed', onSynchronizedBlockPlaced);
+    socket.on('build:block-removed', onSynchronizedBlockRemoved);
+    socket.on('build:plots', onPlotsUpdated);
+
     const keys = new Set();
-    let yaw = 0;
+    let yaw = initialYaw;
     let pitch = -0.035;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
     let animationFrame = 0;
     let lastTime = performance.now();
     let disposed = false;
@@ -662,6 +861,10 @@ import * as THREE from '/vendor/three.module.js';
         document.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', clearKeys);
         window.removeEventListener('resize', onResize);
+        socket.off('build:block-placed', onSynchronizedBlockPlaced);
+        socket.off('build:block-removed', onSynchronizedBlockRemoved);
+        socket.off('build:plots', onPlotsUpdated);
+        clearPlotVisuals();
         sceneObjects.forEach((object) => {
           object.geometry?.dispose?.();
           if (Array.isArray(object.material)) object.material.forEach((material) => material.dispose());

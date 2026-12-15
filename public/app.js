@@ -18,6 +18,13 @@
     playerCount: document.querySelector('#player-count'),
     playersList: document.querySelector('#players-list'),
     leaveRoomButton: document.querySelector('#leave-room-button'),
+    themePhasePill: document.querySelector('#theme-phase-pill'),
+    themeVoteStatus: document.querySelector('#theme-vote-status'),
+    themeOptions: document.querySelector('#theme-options'),
+    themeResult: document.querySelector('#theme-result'),
+    themeActionHint: document.querySelector('#theme-action-hint'),
+    worldThemeBanner: document.querySelector('#world-theme-banner'),
+    worldThemeName: document.querySelector('#world-theme-name'),
     toast: document.querySelector('#toast'),
   };
 
@@ -27,6 +34,9 @@
     playerName: '',
     busy: false,
     toastTimer: null,
+    themeVoteId: null,
+    myThemeVote: null,
+    themeVoteBusy: false,
   };
 
   function setConnection(status, message) {
@@ -156,13 +166,127 @@
 
       const role = document.createElement('span');
       role.className = player.isHost ? 'player-role player-host' : 'player-role';
-      role.textContent = player.isHost ? '★ Anfitrião' : '● Conectado';
+      role.textContent = `${player.isHost ? '★ Anfitrião' : '● Conectado'} · ${player.plotLabel || 'Terreno'}`;
 
       info.append(name, role);
       card.append(avatar, info);
       elements.playersList.append(card);
     });
+
+    renderThemePanel(room);
   }
+
+  function renderThemePanel(room) {
+    const game = room?.game;
+    if (!game) return;
+
+    if (state.themeVoteId !== game.voteId) {
+      state.themeVoteId = game.voteId;
+      state.myThemeVote = null;
+    }
+
+    const phase = game.phase || 'lobby';
+    const selectedTheme = game.selectedTheme;
+    elements.worldThemeBanner.classList.toggle('hidden', !selectedTheme);
+    elements.worldThemeName.textContent = selectedTheme ? `${selectedTheme.emoji} ${selectedTheme.name}` : '';
+    elements.themeOptions.replaceChildren();
+    elements.themeResult.replaceChildren();
+    elements.themeOptions.classList.toggle('hidden', phase === 'lobby');
+    elements.themeResult.classList.toggle('hidden', phase !== 'theme-selected');
+
+    if (phase === 'lobby') {
+      elements.themePhasePill.textContent = 'PREPARANDO';
+      elements.themeVoteStatus.textContent = 'A votação será aberta assim que a sala receber as opções.';
+      elements.themeActionHint.textContent = 'Aguarde a atualização da sala.';
+      return;
+    }
+
+    game.options.forEach((option) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'theme-option';
+      card.disabled = phase !== 'theme-voting' || Boolean(state.myThemeVote) || state.themeVoteBusy;
+      if (state.myThemeVote === option.id) card.classList.add('is-my-vote');
+      if (phase === 'theme-selected' && game.selectedTheme?.id === option.id) card.classList.add('is-winner');
+      card.setAttribute('aria-pressed', String(state.myThemeVote === option.id));
+
+      const icon = document.createElement('span');
+      icon.className = 'theme-option-icon';
+      icon.textContent = option.emoji;
+      icon.setAttribute('aria-hidden', 'true');
+
+      const name = document.createElement('strong');
+      name.className = 'theme-option-name';
+      name.textContent = option.name;
+
+      const description = document.createElement('span');
+      description.className = 'theme-option-description';
+      description.textContent = option.description;
+
+      const footer = document.createElement('span');
+      footer.className = 'theme-option-footer';
+      footer.textContent = `${option.votes} ${option.votes === 1 ? 'voto' : 'votos'}`;
+      if (state.myThemeVote === option.id) footer.textContent += ' · SEU VOTO';
+      if (phase === 'theme-selected' && game.selectedTheme?.id === option.id) footer.textContent += ' · VENCEDOR';
+
+      card.append(icon, name, description, footer);
+      card.addEventListener('click', () => castThemeVote(option.id));
+      elements.themeOptions.append(card);
+    });
+
+    if (phase === 'theme-voting') {
+      elements.themePhasePill.textContent = 'ESCOLHA SEU TEMA';
+      elements.themeVoteStatus.textContent = `Votos registrados: ${game.votedCount}/${game.playerCount}`;
+      if (state.myThemeVote && room.playerCount < 2) {
+        elements.themeActionHint.textContent = 'Seu voto foi registrado. Estamos aguardando pelo menos mais um jogador entrar na sala.';
+      } else if (state.myThemeVote) {
+        elements.themeActionHint.textContent = `Seu voto foi registrado. Aguarde os outros jogadores (${game.votedCount}/${game.playerCount}). O tema será definido automaticamente quando todos votarem.`;
+      } else if (room.playerCount < 2) {
+        elements.themeActionHint.textContent = 'Você já pode escolher. Depois do voto, aguarde outro jogador entrar; o resultado precisa de pelo menos 2 participantes.';
+      } else {
+        elements.themeActionHint.textContent = 'Escolha uma opção. Depois de votar, você aguardará os demais jogadores. A votação termina automaticamente quando todos votarem.';
+      }
+      return;
+    }
+
+    const winner = game.selectedTheme;
+    elements.themePhasePill.textContent = 'TEMA DEFINIDO';
+    elements.themeVoteStatus.textContent = `Votação encerrada · ${game.votedCount}/${game.playerCount} votos contabilizados.`;
+    if (winner) {
+      const kicker = document.createElement('span');
+      kicker.className = 'theme-result-kicker';
+      kicker.textContent = winner.tied ? 'EMPATE · DESEMPATE ALEATÓRIO' : 'TEMA ESCOLHIDO';
+      const title = document.createElement('strong');
+      title.className = 'theme-result-title';
+      title.textContent = `${winner.emoji} ${winner.name}`;
+      const detail = document.createElement('span');
+      detail.className = 'theme-result-detail';
+      detail.textContent = winner.tied
+        ? `O sorteio resolveu o empate entre as opções mais votadas. ${winner.votes} voto(s) para cada opção empatada.`
+        : `${winner.description} · ${winner.votes} ${winner.votes === 1 ? 'voto' : 'votos'}.`;
+      elements.themeResult.append(kicker, title, detail);
+    }
+    elements.themeActionHint.textContent = 'Tema definido para todos os jogadores. Agora todos aguardam o início da fase de construção.';
+  }
+
+  async function castThemeVote(themeId) {
+    if (state.myThemeVote) return;
+    state.themeVoteBusy = true;
+    renderThemePanel(state.currentRoom);
+    try {
+      const response = await send('theme:vote', { themeId });
+      state.myThemeVote = themeId;
+      if (state.currentRoom && response.game) state.currentRoom.game = response.game;
+      renderThemePanel(state.currentRoom);
+      showToast('Voto registrado!');
+    } catch (error) {
+      setFeedback(elements.lobbyFeedback, error.message);
+    } finally {
+      state.themeVoteBusy = false;
+      renderThemePanel(state.currentRoom);
+    }
+  }
+
 
   async function leaveRoom() {
     elements.leaveRoomButton.disabled = true;
@@ -240,6 +364,12 @@
   elements.playerName.addEventListener('change', () => {
     try { localStorage.setItem('voxel-build-battle-player-name', elements.playerName.value); } catch { /* opcional */ }
   });
+
+  // O módulo 3D consulta o mesmo socket e a sala ativa para solicitar o estado dos terrenos.
+  window.voxelBuildBattle = {
+    get socket() { return state.socket; },
+    get currentRoom() { return state.currentRoom; },
+  };
 
   connect();
   updateActionAvailability();
