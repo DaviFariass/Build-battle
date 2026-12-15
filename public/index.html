@@ -169,12 +169,13 @@
         <div class="world-build-hud">
           <span>BLOCOS <strong id="world-block-count">0/500</strong></span>
           <span>SELECIONADO <strong id="selected-block-name">Grama</strong></span>
+          <span>MODO <strong id="world-movement-mode">A PÉ</strong></span>
         </div>
         <div class="world-crosshair" aria-hidden="true"></div>
         <div class="world-start-hint" id="world-start-hint">
           <span class="hint-kicker">SEU MUNDO ESTÁ PRONTO</span>
           <strong>Clique para construir</strong>
-          <span>WASD para andar · mouse para mirar · clique esquerdo para colocar e direito para remover.</span>
+          <span>WASD para andar · mouse para mirar · F alterna voo · Espaço pula/sobe · Ctrl desce durante o voo.</span>
         </div>
         <div class="world-build-feedback" id="build-feedback" aria-live="polite">Selecionado: Grama</div>
         <div class="world-hotbar" id="world-hotbar" aria-label="Barra de seleção de blocos">
@@ -190,13 +191,17 @@
         <div class="world-control-strip">
           <span><b>W A S D</b> Mover</span>
           <span><b>MOUSE</b> Mirar</span>
+          <span><b>SHIFT</b> Correr</span>
+          <span><b>F</b> Voo</span>
+          <span><b>ESPAÇO</b> Pular / subir</span>
+          <span><b>CTRL</b> Descer no voo</span>
           <span><b>ESQ.</b> Colocar</span>
           <span><b>DIR.</b> Remover</span>
           <span><b>1–8</b> Blocos</span>
           <span><b>ESC</b> Cursor</span>
         </div>
       </div>
-      <p class="world-footnote">Etapa 3: construção local livre com 8 materiais, até 500 blocos e altura máxima de 12 blocos. A sincronização das construções entre jogadores e os terrenos individuais serão implementados nas próximas etapas.</p>
+      <p class="world-footnote">Construção local com 8 materiais, até 500 blocos e altura máxima de 12 blocos. O jogador colide com os blocos colocados. Pressione F para alternar o voo; no voo, Espaço sobe e Ctrl desce. Fora do voo, Espaço pula e a gravidade mantém o jogador apoiado no chão ou sobre blocos.</p>
     </section>
   </main>
 

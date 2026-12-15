@@ -346,3 +346,12 @@ input:focus { outline: none; border-color: rgba(166,227,107,.65); box-shadow: 0 
   .world-control-strip { display: none; }
 }
 
+
+/* Indicação visual do modo de voo */
+.world-frame.is-flying .world-scene-label span {
+  background: #78d9ed;
+  box-shadow: 0 0 11px #78d9ed;
+}
+.world-frame.is-flying .world-build-hud [data-movement-mode] {
+  color: #78d9ed;
+}

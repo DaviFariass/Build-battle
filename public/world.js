@@ -12,6 +12,7 @@ import * as THREE from '/vendor/three.module.js';
   const hotbar = document.querySelector('#world-hotbar');
   const blockNameLabel = document.querySelector('#selected-block-name');
   const blockCountLabel = document.querySelector('#world-block-count');
+  const movementModeLabel = document.querySelector('#world-movement-mode');
   const buildFeedback = document.querySelector('#build-feedback');
 
   if (!lobbyView || !worldView || !enterButton || !exitButton || !canvasHost) return;
@@ -247,7 +248,118 @@ import * as THREE from '/vendor/three.module.js';
     scene.add(placementPreview);
 
     let selectedBlockIndex = 0;
+
+    // O ponto da câmera representa os olhos do jogador. A colisão usa uma
+    // caixa simples (AABB) para aproximar o corpo sem adicionar física externa.
+    const playerEyeHeight = 1.7;
+    const playerBodyHeight = 1.8;
+    const playerRadius = 0.28;
+    const maxFlightHeight = 24;
+    const collisionEpsilon = 0.001;
+    const gravity = 22;
+    const jumpImpulse = 7.2;
+
     function cellKey(cell) { return `${cell.x},${cell.y},${cell.z}`; }
+
+    function playerIntersectsCell(cell, position = camera.position) {
+      const playerMinX = position.x - playerRadius;
+      const playerMaxX = position.x + playerRadius;
+      const playerMinY = position.y - playerEyeHeight;
+      const playerMaxY = position.y + (playerBodyHeight - playerEyeHeight);
+      const playerMinZ = position.z - playerRadius;
+      const playerMaxZ = position.z + playerRadius;
+
+      return playerMaxX > cell.x + collisionEpsilon
+        && playerMinX < cell.x + 1 - collisionEpsilon
+        && playerMaxY > cell.y + collisionEpsilon
+        && playerMinY < cell.y + 1 - collisionEpsilon
+        && playerMaxZ > cell.z + collisionEpsilon
+        && playerMinZ < cell.z + 1 - collisionEpsilon;
+    }
+
+    function collidesWithPlacedBlocks(position) {
+      for (const mesh of placedBlocks.values()) {
+        const cell = mesh.userData.grid;
+        if (cell && playerIntersectsCell(cell, position)) return true;
+      }
+      return false;
+    }
+
+    function getLandingHeight(fromCameraY, toCameraY) {
+      const fromFeet = fromCameraY - playerEyeHeight;
+      const toFeet = toCameraY - playerEyeHeight;
+      let landingHeight = null;
+
+      if (fromFeet >= -collisionEpsilon && toFeet <= collisionEpsilon) {
+        landingHeight = 0;
+      }
+
+      for (const mesh of placedBlocks.values()) {
+        const cell = mesh.userData.grid;
+        if (!cell) continue;
+
+        const overlapsX = camera.position.x + playerRadius > cell.x + collisionEpsilon
+          && camera.position.x - playerRadius < cell.x + 1 - collisionEpsilon;
+        const overlapsZ = camera.position.z + playerRadius > cell.z + collisionEpsilon
+          && camera.position.z - playerRadius < cell.z + 1 - collisionEpsilon;
+        if (!overlapsX || !overlapsZ) continue;
+
+        const blockTop = cell.y + 1;
+        const crossedTop = fromFeet >= blockTop - 0.08 && toFeet <= blockTop + collisionEpsilon;
+        if (crossedTop && (landingHeight === null || blockTop > landingHeight)) {
+          landingHeight = blockTop;
+        }
+      }
+      return landingHeight;
+    }
+
+    function movePlayerHorizontally(axis, amount) {
+      if (!amount) return true;
+      const nextPosition = camera.position.clone();
+      nextPosition[axis] += amount;
+      nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, -15, 15);
+      nextPosition.z = THREE.MathUtils.clamp(nextPosition.z, -15, 15);
+      if (collidesWithPlacedBlocks(nextPosition)) return false;
+      camera.position[axis] = nextPosition[axis];
+      return true;
+    }
+
+    function movePlayerVertically(amount, snapToLanding = false) {
+      if (!amount) return { moved: true, grounded: false };
+      const nextY = camera.position.y + amount;
+
+      if (amount < 0 && snapToLanding) {
+        const landingHeight = getLandingHeight(camera.position.y, nextY);
+        if (landingHeight !== null) {
+          camera.position.y = landingHeight + playerEyeHeight;
+          return { moved: false, grounded: true };
+        }
+      }
+
+      if (nextY < playerEyeHeight) {
+        camera.position.y = playerEyeHeight;
+        return { moved: false, grounded: true };
+      }
+      if (nextY > maxFlightHeight) {
+        camera.position.y = maxFlightHeight;
+        return { moved: false, grounded: false };
+      }
+
+      const nextPosition = camera.position.clone();
+      nextPosition.y = nextY;
+      if (collidesWithPlacedBlocks(nextPosition)) return { moved: false, grounded: false };
+
+      camera.position.y = nextY;
+      return { moved: true, grounded: false };
+    }
+
+    function hasGroundSupport() {
+      if (camera.position.y <= playerEyeHeight + 0.025) return true;
+      const justBelow = camera.position.clone();
+      justBelow.y -= 0.06;
+      return collidesWithPlacedBlocks(justBelow);
+    }
+
     function updateBlockCount() {
       if (blockCountLabel) blockCountLabel.textContent = `${placedBlocks.size}/${maxPlacedBlocks}`;
     }
@@ -291,10 +403,8 @@ import * as THREE from '/vendor/three.module.js';
 
     function canPlaceCell(cell) {
       if (placedBlocks.has(cellKey(cell)) || placedBlocks.size >= maxPlacedBlocks) return false;
-      // Evita colocar um bloco dentro do espaço ocupado pelo próprio jogador.
-      const playerCellX = Math.floor(camera.position.x);
-      const playerCellZ = Math.floor(camera.position.z);
-      if (cell.x === playerCellX && cell.z === playerCellZ && cell.y <= 1) return false;
+      // Não permite criar um bloco atravessando o corpo do jogador.
+      if (playerIntersectsCell(cell, camera.position)) return false;
       return true;
     }
 
@@ -368,6 +478,24 @@ import * as THREE from '/vendor/three.module.js';
     let animationFrame = 0;
     let lastTime = performance.now();
     let disposed = false;
+    let flightMode = false;
+    let verticalVelocity = 0;
+    let grounded = true;
+
+    function updateMovementMode() {
+      if (movementModeLabel) movementModeLabel.textContent = flightMode ? 'VOANDO' : 'A PÉ';
+      worldFrame.classList.toggle('is-flying', flightMode);
+      if (buildFeedback) {
+        buildFeedback.textContent = flightMode
+          ? 'Modo voo ativado · Espaço sobe · Ctrl desce · F desativa.'
+          : 'Modo caminhada · Espaço pula · F ativa o voo.';
+      }
+      if (document.pointerLockElement === renderer.domElement) {
+        statusLabel.textContent = flightMode
+          ? 'VOO · WASD mover · Espaço subir · Ctrl descer · F sair'
+          : 'A PÉ · WASD mover · Espaço pular · F voar · ESC cursor';
+      }
+    }
 
     function onKeyDown(event) {
       const key = event.key.toLowerCase();
@@ -376,7 +504,16 @@ import * as THREE from '/vendor/three.module.js';
         selectBlock(Number(key) - 1);
         return;
       }
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) {
+      if (key === 'f' && document.pointerLockElement === renderer.domElement && !event.repeat) {
+        event.preventDefault();
+        flightMode = !flightMode;
+        verticalVelocity = 0;
+        if (!flightMode) grounded = hasGroundSupport();
+        else grounded = false;
+        updateMovementMode();
+        return;
+      }
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', ' ', 'control'].includes(key)) {
         event.preventDefault();
         keys.add(key);
       }
@@ -393,8 +530,11 @@ import * as THREE from '/vendor/three.module.js';
     function onPointerLockChange() {
       const locked = document.pointerLockElement === renderer.domElement;
       worldFrame.classList.toggle('is-locked', locked);
-      statusLabel.textContent = locked ? 'Mouse capturado · pressione ESC para soltar' : 'Clique no cenário para continuar';
-      if (!locked) clearKeys();
+      if (locked) updateMovementMode();
+      else {
+        statusLabel.textContent = 'Clique no cenário para continuar';
+        clearKeys();
+      }
     }
     function onPointerLockError() {
       statusLabel.textContent = 'Não foi possível capturar o mouse';
@@ -457,18 +597,43 @@ import * as THREE from '/vendor/three.module.js';
       if (document.pointerLockElement === renderer.domElement) {
         const forwardInput = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
         const sideInput = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+        const speed = keys.has('shift') ? 8 : 5.2;
+
         if (forwardInput || sideInput) {
           const length = Math.hypot(forwardInput, sideInput) || 1;
-          // Vetores horizontais alinhados à câmera (rotação YXZ).
+          // Mantém os vetores corrigidos e alinhados à câmera (rotação YXZ).
           const forwardX = -Math.sin(yaw);
           const forwardZ = -Math.cos(yaw);
           const rightX = Math.cos(yaw);
           const rightZ = -Math.sin(yaw);
-          const speed = keys.has('shift') ? 8 : 5.2;
-          camera.position.x += ((forwardX * forwardInput + rightX * sideInput) / length) * speed * delta;
-          camera.position.z += ((forwardZ * forwardInput + rightZ * sideInput) / length) * speed * delta;
-          camera.position.x = THREE.MathUtils.clamp(camera.position.x, -15, 15);
-          camera.position.z = THREE.MathUtils.clamp(camera.position.z, -15, 15);
+          const moveX = ((forwardX * forwardInput + rightX * sideInput) / length) * speed * delta;
+          const moveZ = ((forwardZ * forwardInput + rightZ * sideInput) / length) * speed * delta;
+          // Colisão por eixo permite deslizar ao longo das paredes dos blocos.
+          movePlayerHorizontally('x', moveX);
+          movePlayerHorizontally('z', moveZ);
+        }
+
+        if (flightMode) {
+          const verticalInput = (keys.has(' ') ? 1 : 0) - (keys.has('control') ? 1 : 0);
+          if (verticalInput) movePlayerVertically(verticalInput * speed * delta);
+        } else {
+          // Fora do voo, a gravidade mantém o jogador apoiado no chão ou sobre blocos.
+          if (grounded && !hasGroundSupport()) grounded = false;
+          if (keys.has(' ') && grounded) {
+            verticalVelocity = jumpImpulse;
+            grounded = false;
+          }
+          if (!grounded) {
+            verticalVelocity -= gravity * delta;
+            const verticalResult = movePlayerVertically(verticalVelocity * delta, true);
+            if (verticalResult.grounded) {
+              grounded = true;
+              verticalVelocity = 0;
+            } else if (!verticalResult.moved) {
+              verticalVelocity = 0;
+              grounded = hasGroundSupport();
+            }
+          }
         }
       }
 
@@ -476,7 +641,8 @@ import * as THREE from '/vendor/three.module.js';
       renderer.render(scene, camera);
     }
     animationFrame = requestAnimationFrame(animate);
-    statusLabel.textContent = 'Clique esquerdo: colocar · direito: remover';
+    statusLabel.textContent = 'WASD mover · F alterna voo · Espaço pula/sobe · Ctrl desce no voo';
+    if (movementModeLabel) movementModeLabel.textContent = 'A PÉ';
     startHint.classList.remove('hidden');
 
     return {
@@ -510,7 +676,7 @@ import * as THREE from '/vendor/three.module.js';
         cubeGeometry.dispose();
         renderer.dispose();
         renderer.domElement.remove();
-        worldFrame.classList.remove('is-locked');
+        worldFrame.classList.remove('is-locked', 'is-flying');
       },
     };
   }
