@@ -4,12 +4,63 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { RoomManager } = require('../src/server/room-manager');
 
+function createFakeClock(startAt = 1_800_000_000_000) {
+  let currentTime = startAt;
+  let nextId = 1;
+  const tasks = new Map();
+
+  return {
+    now: () => currentTime,
+    setTimeoutFn(callback, delay) {
+      const id = nextId++;
+      tasks.set(id, { callback, dueAt: currentTime + Math.max(0, Number(delay) || 0) });
+      return id;
+    },
+    clearTimeoutFn(id) {
+      tasks.delete(id);
+    },
+    advance(milliseconds) {
+      const target = currentTime + milliseconds;
+      while (true) {
+        let nextTask = null;
+        for (const [id, task] of tasks.entries()) {
+          if (task.dueAt <= target && (!nextTask || task.dueAt < nextTask.task.dueAt || (task.dueAt === nextTask.task.dueAt && id < nextTask.id))) {
+            nextTask = { id, task };
+          }
+        }
+        if (!nextTask) break;
+        tasks.delete(nextTask.id);
+        currentTime = nextTask.task.dueAt;
+        nextTask.task.callback();
+      }
+      currentTime = target;
+    },
+    pendingCount: () => tasks.size,
+  };
+}
+
 function managerWithCodes(codes, options = {}) {
   let index = 0;
-  return new RoomManager({
+  const clock = options.clock ?? createFakeClock();
+  const manager = new RoomManager({
     ...options,
+    now: clock.now,
+    setTimeoutFn: clock.setTimeoutFn,
+    clearTimeoutFn: clock.clearTimeoutFn,
     codeGenerator: () => codes[index++],
   });
+  manager.testClock = clock;
+  return manager;
+}
+
+function startBuildForPlayers(manager, code, socketIds) {
+  const options = manager.getPublicGameState(code).options;
+  for (const socketId of socketIds) {
+    const result = manager.voteTheme(code, socketId, options[0].id);
+    assert.equal(result.ok, true);
+  }
+  manager.testClock.advance(manager.resultDurationMs + manager.countdownDurationMs);
+  assert.equal(manager.getPublicGameState(code).phase, 'building');
 }
 
 test('cria uma sala com o criador como anfitrião', () => {
@@ -92,6 +143,7 @@ test('aceita construção dentro do próprio terreno e rejeita terreno de outro 
   const manager = managerWithCodes(['ABC234']);
   manager.createRoom('socket-a', 'Davi');
   manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
 
   const accepted = manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
   assert.equal(accepted.ok, true);
@@ -105,6 +157,8 @@ test('aceita construção dentro do próprio terreno e rejeita terreno de outro 
 test('valida tipo, altura, coordenadas e ocupação dos blocos', () => {
   const manager = managerWithCodes(['ABC234']);
   manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
 
   assert.equal(manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'lava' }).ok, false);
   assert.equal(manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 12, z: -13, blockType: 'grass' }).ok, false);
@@ -119,6 +173,7 @@ test('impede remover blocos de outro jogador e permite ao dono remover os seus',
   const manager = managerWithCodes(['ABC234']);
   manager.createRoom('socket-a', 'Davi');
   manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
   manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
 
   const denied = manager.removeBlock('ABC234', 'socket-b', { x: -15, y: 0, z: -13 });
@@ -134,6 +189,7 @@ test('ao sair, libera o terreno e remove as construções daquele jogador', () =
   const manager = managerWithCodes(['ABC234']);
   manager.createRoom('socket-a', 'Davi');
   manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
   manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
 
   const departure = manager.removePlayer('socket-a');
@@ -141,6 +197,7 @@ test('ao sair, libera o terreno e remove as construções daquele jogador', () =
   assert.equal(departure.removedBlocks.length, 1);
   assert.equal(manager.getPublicState('ABC234').hostId, 'socket-b');
 
+  manager.testClock.advance(manager.buildDurationMs);
   manager.joinRoom('ABC234', 'socket-c', 'Caio');
   const plots = manager.getPublicPlots('ABC234');
   assert.equal(plots[0].ownerId, 'socket-c');
@@ -163,6 +220,8 @@ test('distribui os oito terrenos sem duplicar a propriedade', () => {
 test('respeita o limite individual de blocos', () => {
   const manager = managerWithCodes(['ABC234'], { maxBlocksPerPlayer: 1 });
   manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
 
   assert.equal(manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' }).ok, true);
   const second = manager.placeBlock('ABC234', 'socket-a', { x: -14, y: 0, z: -13, blockType: 'grass' });
@@ -322,10 +381,133 @@ test('o anfitrião pode iniciar nova votação depois que a anterior termina', (
   const firstVote = manager.getPublicState('ABC234').game;
   manager.voteTheme('ABC234', 'socket-a', firstVote.options[0].id);
   manager.voteTheme('ABC234', 'socket-b', firstVote.options[0].id);
+  manager.testClock.advance(manager.resultDurationMs + manager.countdownDurationMs + manager.buildDurationMs);
 
   const nextVote = manager.startThemeVote('ABC234', 'socket-a');
   assert.equal(nextVote.ok, true);
   assert.equal(nextVote.game.phase, 'theme-voting');
   assert.notEqual(nextVote.game.voteId, firstVote.voteId);
   assert.equal(nextVote.game.votedCount, 0);
+});
+
+
+test('a rodada passa pelo resultado, contagem regressiva, construção e encerramento', () => {
+  const manager = managerWithCodes(['ABC234'], {
+    resultDurationMs: 2_000,
+    countdownDurationMs: 3_000,
+    buildDurationMs: 300_000,
+  });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  const options = manager.getPublicGameState('ABC234').options;
+
+  manager.voteTheme('ABC234', 'socket-a', options[0].id);
+  const completedVote = manager.voteTheme('ABC234', 'socket-b', options[0].id);
+  assert.equal(completedVote.game.phase, 'theme-selected');
+  assert.equal(completedVote.game.resultEndsAt, manager.testClock.now() + 2_000);
+
+  manager.testClock.advance(2_000);
+  let game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'build-countdown');
+  assert.equal(game.countdownEndsAt, manager.testClock.now() + 3_000);
+
+  manager.testClock.advance(3_000);
+  game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'building');
+  assert.equal(game.buildStartedAt, manager.testClock.now());
+  assert.equal(game.buildEndsAt - game.buildStartedAt, 300_000);
+
+  manager.testClock.advance(300_000);
+  game = manager.getPublicGameState('ABC234');
+  assert.equal(game.phase, 'build-ended');
+  assert.equal(game.buildEndsAt, manager.testClock.now());
+});
+
+test('bloqueia colocar e remover blocos antes do início da construção', () => {
+  const manager = managerWithCodes(['ABC234']);
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+
+  const beforeStart = manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
+  assert.equal(beforeStart.ok, false);
+  assert.match(beforeStart.error, /ainda não começou/i);
+
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  assert.equal(manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' }).ok, true);
+});
+
+test('bloqueia novas construções e remoções quando os cinco minutos terminam', () => {
+  const manager = managerWithCodes(['ABC234'], { buildDurationMs: 10_000 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+
+  const cell = { x: -15, y: 0, z: -13 };
+  assert.equal(manager.placeBlock('ABC234', 'socket-a', { ...cell, blockType: 'grass' }).ok, true);
+  manager.testClock.advance(10_000);
+  assert.equal(manager.getPublicGameState('ABC234').phase, 'build-ended');
+
+  const deniedPlace = manager.placeBlock('ABC234', 'socket-a', { x: -14, y: 0, z: -13, blockType: 'grass' });
+  const deniedRemove = manager.removeBlock('ABC234', 'socket-a', cell);
+  assert.equal(deniedPlace.ok, false);
+  assert.match(deniedPlace.error, /tempo de construção acabou/i);
+  assert.equal(deniedRemove.ok, false);
+  assert.match(deniedRemove.error, /tempo de construção acabou/i);
+});
+
+test('não permite entrar em uma sala depois que a votação foi concluída', () => {
+  const manager = managerWithCodes(['ABC234']);
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  const options = manager.getPublicGameState('ABC234').options;
+  manager.voteTheme('ABC234', 'socket-a', options[0].id);
+  manager.voteTheme('ABC234', 'socket-b', options[0].id);
+
+  const denied = manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /rodada já começou/i);
+});
+
+test('notifica o servidor quando as fases mudam pelo cronômetro', () => {
+  const changes = [];
+  const manager = managerWithCodes(['ABC234'], {
+    resultDurationMs: 1,
+    countdownDurationMs: 1,
+    buildDurationMs: 1,
+    onGameStateChange: (code) => changes.push({ code, phase: manager.getPublicGameState(code)?.phase }),
+  });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  const options = manager.getPublicGameState('ABC234').options;
+  manager.voteTheme('ABC234', 'socket-a', options[0].id);
+  manager.voteTheme('ABC234', 'socket-b', options[0].id);
+  manager.testClock.advance(3);
+
+  assert.deepEqual(changes.map((item) => item.phase), ['build-countdown', 'building', 'build-ended']);
+  assert.ok(changes.every((item) => item.code === 'ABC234'));
+});
+
+
+test('rejeita uma colocação recebida no servidor exatamente depois do prazo, mesmo se o timer atrasar', () => {
+  const manager = managerWithCodes(['ABC234'], { buildDurationMs: 100 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.testClock.advance(100);
+
+  const lateBlock = manager.placeBlock('ABC234', 'socket-a', { x: -15, y: 0, z: -13, blockType: 'grass' });
+  assert.equal(lateBlock.ok, false);
+  assert.equal(manager.getPublicGameState('ABC234').phase, 'build-ended');
+});
+
+test('permite novos jogadores entrarem depois que a rodada termina', () => {
+  const manager = managerWithCodes(['ABC234']);
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('ABC234', 'socket-b', 'Ana');
+  startBuildForPlayers(manager, 'ABC234', ['socket-a', 'socket-b']);
+  manager.testClock.advance(manager.buildDurationMs);
+
+  const result = manager.joinRoom('ABC234', 'socket-c', 'Caio');
+  assert.equal(result.ok, true);
+  assert.equal(manager.getPublicState('ABC234').playerCount, 3);
 });

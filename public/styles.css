@@ -409,3 +409,19 @@ input:focus { outline: none; border-color: rgba(166,227,107,.65); box-shadow: 0 
 .world-theme-banner { display: flex; align-items: center; gap: 12px; margin: 0 0 13px; padding: 11px 14px; border: 1px solid rgba(239,190,111,.25); border-radius: 9px; background: rgba(146,104,47,.1); }
 .world-theme-banner span { color: #d9b574; font-size: 8px; font-weight: 900; letter-spacing: .14em; }
 .world-theme-banner strong { color: #f5ecd7; font-size: 12px; font-weight: 900; }
+
+
+/* Etapa 6 — fases e cronômetro da rodada */
+.world-build-hud [data-game-timer] { border-color: rgba(239,190,111,.28); }
+#world-phase-label { color: #e8c27e; }
+#world-time-left { color: #c7ef97; font-variant-numeric: tabular-nums; font-size: 11px; }
+.world-frame.is-build-locked .world-crosshair { opacity: .45; }
+.world-frame.is-build-locked .world-hotbar { opacity: .72; }
+.world-frame.is-build-active #world-time-left { color: #c7ef97; }
+.world-frame.is-build-ended #world-time-left,
+.world-frame.is-build-ended #world-phase-label { color: #ffad9b; }
+@media (max-width: 760px) {
+  .world-build-hud { max-width: calc(100% - 20px); }
+}
+
+

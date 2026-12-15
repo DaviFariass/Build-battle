@@ -13,6 +13,8 @@ import * as THREE from '/vendor/three.module.js';
   const blockNameLabel = document.querySelector('#selected-block-name');
   const blockCountLabel = document.querySelector('#world-block-count');
   const movementModeLabel = document.querySelector('#world-movement-mode');
+  const worldPhaseLabel = document.querySelector('#world-phase-label');
+  const worldTimeLeft = document.querySelector('#world-time-left');
   const buildFeedback = document.querySelector('#build-feedback');
   const plotNameLabel = document.querySelector('#world-plot-name');
   const lobbyFeedback = document.querySelector('#lobby-feedback');
@@ -360,6 +362,8 @@ import * as THREE from '/vendor/three.module.js';
     ];
     const placedBlocks = new Map();
     const maxPlacedBlocks = buildState.maxBlocksPerPlayer || 500;
+    let gameState = buildState.game || window.voxelBuildBattle?.currentRoom?.game || null;
+    let gameClockInterval = null;
     const maxBuildHeight = buildState.maxBuildHeight || 12;
     const raycaster = new THREE.Raycaster();
     raycaster.far = 8;
@@ -378,6 +382,73 @@ import * as THREE from '/vendor/three.module.js';
     scene.add(placementPreview);
 
     let selectedBlockIndex = 0;
+    let lastRenderedGamePhase = null;
+
+    function formatGameClock(milliseconds) {
+      const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+      const minutes = Math.floor(totalSeconds / 60);
+      const seconds = totalSeconds % 60;
+      return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    }
+
+    function isBuildPhaseActive() {
+      return gameState?.phase === 'building';
+    }
+
+    function updateGameHud() {
+      const phase = gameState?.phase || 'theme-voting';
+      const labels = {
+        'theme-voting': 'VOTAÇÃO',
+        'theme-selected': 'TEMA DEFINIDO',
+        'build-countdown': 'PREPARE-SE',
+        building: 'CONSTRUINDO',
+        'build-ended': 'ENCERRADO',
+      };
+      if (worldPhaseLabel) worldPhaseLabel.textContent = labels[phase] || 'AGUARDANDO';
+
+      let deadline = null;
+      if (phase === 'theme-selected') deadline = gameState.resultEndsAt;
+      else if (phase === 'build-countdown') deadline = gameState.countdownEndsAt;
+      else if (phase === 'building') deadline = gameState.buildEndsAt;
+
+      if (worldTimeLeft) {
+        worldTimeLeft.textContent = deadline
+          ? formatGameClock(deadline - Date.now())
+          : (phase === 'build-ended' ? '00:00' : '--:--');
+      }
+
+      worldFrame.classList.toggle('is-build-locked', !isBuildPhaseActive());
+      worldFrame.classList.toggle('is-build-active', isBuildPhaseActive());
+      worldFrame.classList.toggle('is-build-ended', phase === 'build-ended');
+
+      if (phase !== lastRenderedGamePhase) {
+        lastRenderedGamePhase = phase;
+        if (phase === 'building') {
+          if (buildFeedback) buildFeedback.textContent = 'Construção liberada! Você tem 5 minutos.';
+          if (statusLabel) statusLabel.textContent = 'Construção liberada · 5 minutos para construir.';
+        } else if (phase === 'build-ended') {
+          if (buildFeedback) buildFeedback.textContent = 'Tempo encerrado! A colocação e remoção de blocos foram bloqueadas.';
+          if (statusLabel) statusLabel.textContent = 'Tempo encerrado · aguardando a próxima fase.';
+        } else if (phase === 'build-countdown') {
+          if (buildFeedback) buildFeedback.textContent = `Prepare-se! A construção começa em ${worldTimeLeft?.textContent || '00:05'}.`;
+          if (statusLabel) statusLabel.textContent = 'Prepare-se para construir.';
+        } else if (phase === 'theme-selected') {
+          if (buildFeedback) buildFeedback.textContent = 'Tema escolhido. A construção começará em instantes.';
+          if (statusLabel) statusLabel.textContent = 'Tema escolhido · aguardando início da construção.';
+        } else {
+          if (buildFeedback) buildFeedback.textContent = 'Aguardando o início da rodada.';
+          if (statusLabel) statusLabel.textContent = 'Aguardando o início da partida.';
+        }
+      }
+
+      if (!isBuildPhaseActive() && placementPreview) placementPreview.visible = false;
+    }
+
+    function onGameStateUpdated(event) {
+      if (!event?.detail) return;
+      gameState = event.detail;
+      updateGameHud();
+    }
 
     // O ponto da câmera representa os olhos do jogador. A colisão usa uma
     // caixa simples (AABB) para aproximar o corpo sem adicionar física externa.
@@ -599,6 +670,7 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     function canPlaceCell(cell) {
+      if (!isBuildPhaseActive()) return false;
       if (!isCellInsideOwnPlot(cell)) return false;
       const ownBlockCount = [...placedBlocks.values()].filter((mesh) => mesh.userData.ownerId === socket.id).length;
       if (placedBlocks.has(cellKey(cell)) || ownBlockCount >= maxPlacedBlocks) return false;
@@ -608,7 +680,7 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     function updatePlacementPreview() {
-      if (document.pointerLockElement !== renderer.domElement) {
+      if (!isBuildPhaseActive() || document.pointerLockElement !== renderer.domElement) {
         placementPreview.visible = false;
         return;
       }
@@ -622,6 +694,12 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     function placeSelectedBlock() {
+      if (!isBuildPhaseActive()) {
+        if (buildFeedback) buildFeedback.textContent = gameState?.phase === 'build-ended'
+          ? 'O tempo acabou. A construção está encerrada.'
+          : 'Aguarde o início da construção para colocar blocos.';
+        return;
+      }
       const target = getBuildTarget();
       if (!target) {
         if (buildFeedback) buildFeedback.textContent = 'Aponte para uma área livre do seu próprio terreno.';
@@ -641,6 +719,12 @@ import * as THREE from '/vendor/three.module.js';
     }
 
     function removeTargetedBlock() {
+      if (!isBuildPhaseActive()) {
+        if (buildFeedback) buildFeedback.textContent = gameState?.phase === 'build-ended'
+          ? 'O tempo acabou. A construção está encerrada.'
+          : 'Aguarde o início da construção para remover blocos.';
+        return;
+      }
       raycaster.setFromCamera(screenCenter, camera);
       const hits = raycaster.intersectObjects([...placedBlocks.values()], false);
       if (!hits.length) {
@@ -669,6 +753,9 @@ import * as THREE from '/vendor/three.module.js';
     socket.on('build:block-placed', onSynchronizedBlockPlaced);
     socket.on('build:block-removed', onSynchronizedBlockRemoved);
     socket.on('build:plots', onPlotsUpdated);
+    window.addEventListener('voxel:game-state', onGameStateUpdated);
+    updateGameHud();
+    gameClockInterval = window.setInterval(updateGameHud, 250);
 
     const keys = new Set();
     let yaw = initialYaw;
@@ -849,6 +936,8 @@ import * as THREE from '/vendor/three.module.js';
         if (disposed) return;
         disposed = true;
         cancelAnimationFrame(animationFrame);
+        if (gameClockInterval !== null) window.clearInterval(gameClockInterval);
+        window.removeEventListener('voxel:game-state', onGameStateUpdated);
         if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
         renderer.domElement.removeEventListener('click', onCanvasClick);
         renderer.domElement.removeEventListener('mousedown', onCanvasMouseDown);

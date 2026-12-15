@@ -13,7 +13,7 @@ function createBuildBattleServer() {
   const app = express();
   const httpServer = http.createServer(app);
   const io = new Server(httpServer, { serveClient: true });
-  const roomManager = new RoomManager();
+  const roomManager = new RoomManager({ onGameStateChange: emitRoomState });
 
   app.disable('x-powered-by');
   app.use(express.static(path.join(__dirname, 'public')));

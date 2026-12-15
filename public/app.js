@@ -25,6 +25,7 @@
     themeActionHint: document.querySelector('#theme-action-hint'),
     worldThemeBanner: document.querySelector('#world-theme-banner'),
     worldThemeName: document.querySelector('#world-theme-name'),
+    enterWorldButton: document.querySelector('#enter-world-button'),
     toast: document.querySelector('#toast'),
   };
 
@@ -37,6 +38,7 @@
     themeVoteId: null,
     myThemeVote: null,
     themeVoteBusy: false,
+    gameClockTimer: null,
   };
 
   function setConnection(status, message) {
@@ -176,6 +178,47 @@
     renderThemePanel(room);
   }
 
+  function formatClock(milliseconds) {
+    const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  function getPhaseDeadline(game) {
+    if (!game) return null;
+    if (game.phase === 'theme-selected') return game.resultEndsAt;
+    if (game.phase === 'build-countdown') return game.countdownEndsAt;
+    if (game.phase === 'building') return game.buildEndsAt;
+    return null;
+  }
+
+  function updateGamePhaseLabels(room = state.currentRoom) {
+    const game = room?.game;
+    if (!game) return;
+
+    const deadline = getPhaseDeadline(game);
+    const remaining = deadline ? Math.max(0, deadline - Date.now()) : 0;
+
+    if (game.phase === 'theme-selected') {
+      elements.themePhasePill.textContent = 'TEMA DEFINIDO';
+      elements.themeVoteStatus.textContent = `Tema escolhido: ${game.selectedTheme?.name || 'pronto'}. A construção começa em ${formatClock(remaining)}.`;
+      elements.themeActionHint.textContent = 'Prepare suas ideias. A contagem regressiva começará automaticamente para todos.';
+    } else if (game.phase === 'build-countdown') {
+      elements.themePhasePill.textContent = 'PREPARE-SE';
+      elements.themeVoteStatus.textContent = `A construção começa em ${formatClock(remaining)}.`;
+      elements.themeActionHint.textContent = 'Entre no mundo 3D e fique pronto. Os blocos serão liberados quando a contagem chegar a zero.';
+    } else if (game.phase === 'building') {
+      elements.themePhasePill.textContent = 'CONSTRUINDO';
+      elements.themeVoteStatus.textContent = `Tempo restante: ${formatClock(remaining)} · duração da rodada: 05:00.`;
+      elements.themeActionHint.textContent = 'A construção está liberada! O tempo será encerrado automaticamente para todos.';
+    } else if (game.phase === 'build-ended') {
+      elements.themePhasePill.textContent = 'TEMPO ENCERRADO';
+      elements.themeVoteStatus.textContent = 'O tempo de construção terminou para todos os jogadores.';
+      elements.themeActionHint.textContent = 'Construção bloqueada. A próxima etapa do jogo será a apresentação e votação das criações.';
+    }
+  }
+
   function renderThemePanel(room) {
     const game = room?.game;
     if (!game) return;
@@ -191,50 +234,49 @@
     elements.worldThemeName.textContent = selectedTheme ? `${selectedTheme.emoji} ${selectedTheme.name}` : '';
     elements.themeOptions.replaceChildren();
     elements.themeResult.replaceChildren();
-    elements.themeOptions.classList.toggle('hidden', phase === 'lobby');
-    elements.themeResult.classList.toggle('hidden', phase !== 'theme-selected');
+    elements.themeOptions.classList.toggle('hidden', phase !== 'theme-voting');
+    elements.themeResult.classList.toggle('hidden', phase === 'lobby' || phase === 'theme-voting');
 
     if (phase === 'lobby') {
       elements.themePhasePill.textContent = 'PREPARANDO';
       elements.themeVoteStatus.textContent = 'A votação será aberta assim que a sala receber as opções.';
       elements.themeActionHint.textContent = 'Aguarde a atualização da sala.';
+      window.dispatchEvent(new CustomEvent('voxel:game-state', { detail: game }));
       return;
     }
 
-    game.options.forEach((option) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'theme-option';
-      card.disabled = phase !== 'theme-voting' || Boolean(state.myThemeVote) || state.themeVoteBusy;
-      if (state.myThemeVote === option.id) card.classList.add('is-my-vote');
-      if (phase === 'theme-selected' && game.selectedTheme?.id === option.id) card.classList.add('is-winner');
-      card.setAttribute('aria-pressed', String(state.myThemeVote === option.id));
-
-      const icon = document.createElement('span');
-      icon.className = 'theme-option-icon';
-      icon.textContent = option.emoji;
-      icon.setAttribute('aria-hidden', 'true');
-
-      const name = document.createElement('strong');
-      name.className = 'theme-option-name';
-      name.textContent = option.name;
-
-      const description = document.createElement('span');
-      description.className = 'theme-option-description';
-      description.textContent = option.description;
-
-      const footer = document.createElement('span');
-      footer.className = 'theme-option-footer';
-      footer.textContent = `${option.votes} ${option.votes === 1 ? 'voto' : 'votos'}`;
-      if (state.myThemeVote === option.id) footer.textContent += ' · SEU VOTO';
-      if (phase === 'theme-selected' && game.selectedTheme?.id === option.id) footer.textContent += ' · VENCEDOR';
-
-      card.append(icon, name, description, footer);
-      card.addEventListener('click', () => castThemeVote(option.id));
-      elements.themeOptions.append(card);
-    });
-
     if (phase === 'theme-voting') {
+      game.options.forEach((option) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'theme-option';
+        card.disabled = Boolean(state.myThemeVote) || state.themeVoteBusy;
+        if (state.myThemeVote === option.id) card.classList.add('is-my-vote');
+        card.setAttribute('aria-pressed', String(state.myThemeVote === option.id));
+
+        const icon = document.createElement('span');
+        icon.className = 'theme-option-icon';
+        icon.textContent = option.emoji;
+        icon.setAttribute('aria-hidden', 'true');
+
+        const name = document.createElement('strong');
+        name.className = 'theme-option-name';
+        name.textContent = option.name;
+
+        const description = document.createElement('span');
+        description.className = 'theme-option-description';
+        description.textContent = option.description;
+
+        const footer = document.createElement('span');
+        footer.className = 'theme-option-footer';
+        footer.textContent = `${option.votes} ${option.votes === 1 ? 'voto' : 'votos'}`;
+        if (state.myThemeVote === option.id) footer.textContent += ' · SEU VOTO';
+
+        card.append(icon, name, description, footer);
+        card.addEventListener('click', () => castThemeVote(option.id));
+        elements.themeOptions.append(card);
+      });
+
       elements.themePhasePill.textContent = 'ESCOLHA SEU TEMA';
       elements.themeVoteStatus.textContent = `Votos registrados: ${game.votedCount}/${game.playerCount}`;
       if (state.myThemeVote && room.playerCount < 2) {
@@ -246,12 +288,11 @@
       } else {
         elements.themeActionHint.textContent = 'Escolha uma opção. Depois de votar, você aguardará os demais jogadores. A votação termina automaticamente quando todos votarem.';
       }
+      window.dispatchEvent(new CustomEvent('voxel:game-state', { detail: game }));
       return;
     }
 
     const winner = game.selectedTheme;
-    elements.themePhasePill.textContent = 'TEMA DEFINIDO';
-    elements.themeVoteStatus.textContent = `Votação encerrada · ${game.votedCount}/${game.playerCount} votos contabilizados.`;
     if (winner) {
       const kicker = document.createElement('span');
       kicker.className = 'theme-result-kicker';
@@ -266,7 +307,9 @@
         : `${winner.description} · ${winner.votes} ${winner.votes === 1 ? 'voto' : 'votos'}.`;
       elements.themeResult.append(kicker, title, detail);
     }
-    elements.themeActionHint.textContent = 'Tema definido para todos os jogadores. Agora todos aguardam o início da fase de construção.';
+
+    updateGamePhaseLabels(room);
+    window.dispatchEvent(new CustomEvent('voxel:game-state', { detail: game }));
   }
 
   async function castThemeVote(themeId) {
@@ -373,4 +416,7 @@
 
   connect();
   updateActionAvailability();
+  state.gameClockTimer = window.setInterval(() => {
+    if (state.currentRoom?.game) updateGamePhaseLabels(state.currentRoom);
+  }, 250);
 })();

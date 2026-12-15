@@ -55,6 +55,13 @@ class RoomManager {
     this.maxBlocksPerPlayer = options.maxBlocksPerPlayer ?? MAX_BLOCKS_PER_PLAYER;
     this.codeGenerator = options.codeGenerator ?? (() => createRoomCode());
     this.random = options.random ?? Math.random;
+    this.now = options.now ?? Date.now;
+    this.setTimeoutFn = options.setTimeoutFn ?? setTimeout;
+    this.clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
+    this.onGameStateChange = options.onGameStateChange ?? (() => {});
+    this.resultDurationMs = options.resultDurationMs ?? 3_000;
+    this.countdownDurationMs = options.countdownDurationMs ?? 5_000;
+    this.buildDurationMs = options.buildDurationMs ?? 5 * 60_000;
   }
 
   createRoom(socketId, rawName) {
@@ -62,7 +69,7 @@ class RoomManager {
     if (!name) return { ok: false, error: `O nome deve ter entre ${MIN_NAME_LENGTH} e ${MAX_NAME_LENGTH} caracteres.` };
 
     const code = this.createUniqueCode();
-    const now = Date.now();
+    const now = this.now();
     const room = {
       code,
       hostId: socketId,
@@ -78,6 +85,13 @@ class RoomManager {
         options: this.pickThemeOptions(),
         votes: new Map(),
         selectedTheme: null,
+        resultEndsAt: null,
+        countdownEndsAt: null,
+        buildStartedAt: null,
+        buildEndsAt: null,
+        resultTimer: null,
+        countdownTimer: null,
+        buildTimer: null,
       },
     };
 
@@ -104,6 +118,9 @@ class RoomManager {
 
     const room = this.rooms.get(code);
     if (!room) return { ok: false, error: 'Sala não encontrada. Confira o código e tente novamente.' };
+    if (!['theme-voting', 'build-ended'].includes(room.game.phase)) {
+      return { ok: false, error: 'A rodada já começou. Aguarde o encerramento para entrar na próxima.' };
+    }
     if (room.players.size >= this.maxPlayers) return { ok: false, error: 'Essa sala já está cheia.' };
 
     const nameAlreadyUsed = [...room.players.values()].some(
@@ -117,7 +134,7 @@ class RoomManager {
     room.players.set(socketId, {
       id: socketId,
       name,
-      joinedAt: Date.now(),
+      joinedAt: this.now(),
       plotId: plot.id,
     });
     return { ok: true, room };
@@ -140,6 +157,7 @@ class RoomManager {
 
       let hostChanged = false;
       if (room.players.size === 0) {
+        this.clearGameTimers(room);
         this.rooms.delete(code);
         return { code, deleted: true, hostChanged: false, removedBlocks, departedPlotId: player.plotId };
       }
@@ -202,6 +220,12 @@ class RoomManager {
       votedCount: room.game.votes.size,
       playerCount: room.players.size,
       selectedTheme: room.game.selectedTheme ? { ...room.game.selectedTheme } : null,
+      resultEndsAt: room.game.resultEndsAt,
+      countdownEndsAt: room.game.countdownEndsAt,
+      buildStartedAt: room.game.buildStartedAt,
+      buildEndsAt: room.game.buildEndsAt,
+      buildDurationMs: this.buildDurationMs,
+      serverNow: this.now(),
     };
   }
 
@@ -212,13 +236,18 @@ class RoomManager {
     if (!player) return { ok: false, error: 'Você não pertence mais a esta sala.' };
     if (room.hostId !== socketId) return { ok: false, error: 'Somente o anfitrião pode iniciar a votação.' };
     if (room.players.size < 2) return { ok: false, error: 'São necessários pelo menos 2 jogadores para votar em um tema.' };
-    if (room.game.phase === 'theme-voting') return { ok: false, error: 'A votação de temas já está acontecendo.' };
+    if (room.game.phase !== 'build-ended') return { ok: false, error: 'Uma nova rodada só pode começar depois do encerramento da construção.' };
 
+    this.clearGameTimers(room);
     room.game.voteRound += 1;
     room.game.voteId = `${room.code}-${room.game.voteRound}`;
     room.game.options = this.pickThemeOptions();
     room.game.votes = new Map();
     room.game.selectedTheme = null;
+    room.game.resultEndsAt = null;
+    room.game.countdownEndsAt = null;
+    room.game.buildStartedAt = null;
+    room.game.buildEndsAt = null;
     room.game.phase = 'theme-voting';
 
     return { ok: true, game: this.getPublicGameState(room.code) };
@@ -267,7 +296,75 @@ class RoomManager {
       votes: highestVotes,
       tied: tiedThemes.length > 1,
     };
+    room.game.resultEndsAt = this.now() + this.resultDurationMs;
+    room.game.countdownEndsAt = null;
+    room.game.buildStartedAt = null;
+    room.game.buildEndsAt = null;
+
+    // Mantém o resultado visível por alguns segundos antes da contagem regressiva.
+    room.game.resultTimer = this.setTimeoutFn(() => {
+      room.game.resultTimer = null;
+      if (this.rooms.get(room.code) !== room || room.game.phase !== 'theme-selected') return;
+      this.beginBuildCountdown(room);
+      this.notifyGameStateChange(room.code);
+    }, this.resultDurationMs);
+
     return true;
+  }
+
+  beginBuildCountdown(room) {
+    room.game.phase = 'build-countdown';
+    room.game.resultEndsAt = null;
+    room.game.countdownEndsAt = this.now() + this.countdownDurationMs;
+    room.game.countdownTimer = this.setTimeoutFn(() => {
+      room.game.countdownTimer = null;
+      if (this.rooms.get(room.code) !== room || room.game.phase !== 'build-countdown') return;
+      this.beginBuildPhase(room);
+      this.notifyGameStateChange(room.code);
+    }, this.countdownDurationMs);
+  }
+
+  beginBuildPhase(room) {
+    room.game.phase = 'building';
+    room.game.countdownEndsAt = null;
+    room.game.buildStartedAt = this.now();
+    room.game.buildEndsAt = room.game.buildStartedAt + this.buildDurationMs;
+    room.game.buildTimer = this.setTimeoutFn(() => {
+      room.game.buildTimer = null;
+      if (this.rooms.get(room.code) !== room || room.game.phase !== 'building') return;
+      this.finishBuildPhase(room);
+      this.notifyGameStateChange(room.code);
+    }, this.buildDurationMs);
+  }
+
+  finishBuildPhase(room) {
+    if (room.game.buildTimer !== null) this.clearTimeoutFn(room.game.buildTimer);
+    room.game.buildTimer = null;
+    room.game.phase = 'build-ended';
+    room.game.buildEndsAt = this.now();
+  }
+
+  finishBuildIfExpired(room) {
+    if (room.game.phase !== 'building' || this.now() < room.game.buildEndsAt) return false;
+    this.finishBuildPhase(room);
+    this.notifyGameStateChange(room.code);
+    return true;
+  }
+
+  clearGameTimers(room) {
+    for (const key of ['resultTimer', 'countdownTimer', 'buildTimer']) {
+      if (room.game[key] !== null) this.clearTimeoutFn(room.game[key]);
+      room.game[key] = null;
+    }
+  }
+
+  notifyGameStateChange(roomCode) {
+    try {
+      this.onGameStateChange(roomCode);
+    } catch (error) {
+      // A notificação não deve interromper a transição autoritativa da partida.
+      console.error('Falha ao notificar atualização da partida:', error);
+    }
   }
 
   getPublicPlots(rawCode) {
@@ -300,6 +397,7 @@ class RoomManager {
         blocks: [...room.blocks.values()].map((block) => ({ ...block })),
         maxBlocksPerPlayer: this.maxBlocksPerPlayer,
         maxBuildHeight: MAX_BUILD_HEIGHT,
+        game: this.getPublicGameState(room.code),
       },
     };
   }
@@ -309,6 +407,12 @@ class RoomManager {
     if (!room) return { ok: false, error: 'Sala não encontrada.' };
     const player = room.players.get(socketId);
     if (!player) return { ok: false, error: 'Você não pertence mais a esta sala.' };
+    this.finishBuildIfExpired(room);
+    if (room.game.phase !== 'building') {
+      return { ok: false, error: room.game.phase === 'build-ended'
+        ? 'O tempo de construção acabou. Aguarde a próxima rodada.'
+        : 'A construção ainda não começou. Aguarde o início da rodada.' };
+    }
 
     const cell = normalizeCell(rawBlock);
     if (!cell) return { ok: false, error: 'Posição do bloco inválida.' };
@@ -340,6 +444,12 @@ class RoomManager {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return { ok: false, error: 'Sala não encontrada.' };
     if (!room.players.has(socketId)) return { ok: false, error: 'Você não pertence mais a esta sala.' };
+    this.finishBuildIfExpired(room);
+    if (room.game.phase !== 'building') {
+      return { ok: false, error: room.game.phase === 'build-ended'
+        ? 'O tempo de construção acabou. Aguarde a próxima rodada.'
+        : 'A construção ainda não começou. Aguarde o início da rodada.' };
+    }
 
     const cell = normalizeCell(rawCell);
     if (!cell) return { ok: false, error: 'Posição do bloco inválida.' };
