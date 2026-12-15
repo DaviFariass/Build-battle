@@ -1,0 +1,23 @@
+{
+  "name": "voxel-build-battle",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Build Battle voxel multiplayer executado localmente no navegador.",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

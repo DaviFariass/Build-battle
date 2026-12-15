@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111a17">
+  <meta name="description" content="Voxel Build Battle: crie salas locais e reúna jogadores para construir." />
+  <title>Voxel Build Battle</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/socket.io/socket.io.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script type="module" src="/world.js"></script>
+</head>
+<body>
+  <div class="page-noise" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Voxel Build Battle - início">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>VOXEL<span class="brand-accent">BATTLE</span></span>
+    </a>
+    <div class="connection-pill" id="connection-pill">
+      <span class="connection-dot"></span>
+      <span id="connection-label">Conectando ao servidor local...</span>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="home-view" id="home-view">
+      <div class="hero-layout">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span> CONSTRUA. MOSTRE. VENÇA.</p>
+          <h1>Sua criatividade<br>é o <span class="text-gradient">limite.</span></h1>
+          <p class="hero-description">Reúna a galera, escolha um tema e transforme blocos em construções incríveis. A batalha começa na sua imaginação.</p>
+          <div class="feature-row">
+            <span><b class="feature-icon">▦</b> Mundo em blocos</span>
+            <span><b class="feature-icon">◉</b> Salas locais</span>
+            <span><b class="feature-icon">★</b> Votação da galera</span>
+          </div>
+        </div>
+
+        <div class="voxel-stage" aria-label="Ilustração decorativa de blocos tridimensionais">
+          <div class="stage-glow"></div>
+          <div class="floating-cube cube-large"><span></span></div>
+          <div class="floating-cube cube-green"><span></span></div>
+          <div class="floating-cube cube-orange"><span></span></div>
+          <div class="floating-cube cube-small"><span></span></div>
+          <div class="stage-platform platform-back"></div>
+          <div class="stage-platform platform-front"></div>
+          <div class="stage-caption"><span class="caption-dot"></span> UM MUNDO. MIL POSSIBILIDADES.</div>
+        </div>
+      </div>
+
+      <section class="play-panel" aria-labelledby="play-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">PREPARE SUA PARTIDA</p>
+            <h2 id="play-title">Bora construir?</h2>
+          </div>
+          <span class="local-tag"><span></span> JOGO LOCAL</span>
+        </div>
+
+        <div class="name-field">
+          <label for="player-name">Como quer ser chamado?</label>
+          <input id="player-name" name="player-name" type="text" minlength="2" maxlength="16" autocomplete="nickname" placeholder="Seu apelido" value="Construtor" />
+          <span class="field-hint">De 2 a 16 caracteres.</span>
+        </div>
+
+        <div class="room-actions">
+          <article class="action-card create-card">
+            <div class="action-icon create-icon">＋</div>
+            <div class="action-copy">
+              <h3>Criar sala</h3>
+              <p>Abra uma sala e convide seus amigos pelo código.</p>
+            </div>
+            <button class="button button-primary" id="create-room-button" type="button">Criar sala <span>→</span></button>
+          </article>
+
+          <div class="action-divider"><span>OU</span></div>
+
+          <article class="action-card join-card">
+            <div class="action-icon join-icon">⌁</div>
+            <div class="action-copy">
+              <h3>Entrar em uma sala</h3>
+              <p>Já tem um código? Digite aqui para participar.</p>
+            </div>
+            <form class="join-form" id="join-room-form">
+              <label class="sr-only" for="room-code-input">Código da sala</label>
+              <input id="room-code-input" name="room-code" type="text" maxlength="6" autocomplete="off" placeholder="CÓDIGO" spellcheck="false" />
+              <button class="button button-secondary" id="join-room-button" type="submit">Entrar <span>→</span></button>
+            </form>
+          </article>
+        </div>
+        <p class="feedback-message" id="home-feedback" role="status" aria-live="polite"></p>
+      </section>
+
+      <footer class="page-footer">
+        <span>VOXEL BATTLE <b>v0.3 · ETAPA 3</b></span>
+        <span>Feito para jogar localmente no seu navegador.</span>
+      </footer>
+    </section>
+
+    <section class="lobby-view hidden" id="lobby-view" aria-labelledby="lobby-title">
+      <div class="lobby-heading">
+        <button class="back-button" id="leave-room-button" type="button"><span>←</span> Sair da sala</button>
+        <span class="local-tag"><span></span> SALA LOCAL</span>
+      </div>
+
+      <div class="lobby-hero">
+        <div>
+          <p class="eyebrow">O PONTO DE ENCONTRO</p>
+          <h1 id="lobby-title">Lobby da <span class="text-gradient">batalha.</span></h1>
+          <p class="hero-description">Chame seus amigos e preparem as ideias. O mundo 3D já permite explorar e experimentar a construção com blocos.</p>
+        </div>
+        <div class="room-code-card">
+          <span class="code-label">CÓDIGO DA SALA</span>
+          <div class="code-value" id="room-code-value">------</div>
+          <button class="copy-button" id="copy-code-button" type="button">▢ Copiar código</button>
+        </div>
+      </div>
+
+      <div class="lobby-content-grid">
+        <section class="players-panel">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">QUEM VEIO JOGAR?</p>
+              <h2>Jogadores <span class="player-count" id="player-count">0/8</span></h2>
+            </div>
+            <span class="live-label"><span></span> AO VIVO</span>
+          </div>
+          <div class="players-list" id="players-list" aria-live="polite"></div>
+        </section>
+
+        <aside class="waiting-panel">
+          <div class="waiting-illustration" aria-hidden="true">
+            <span class="waiting-block block-a"></span>
+            <span class="waiting-block block-b"></span>
+            <span class="waiting-block block-c"></span>
+            <span class="waiting-spark spark-a">✦</span>
+            <span class="waiting-spark spark-b">✧</span>
+          </div>
+          <p class="eyebrow">PRÓXIMA PARADA</p>
+          <h3>Hora de construir.</h3>
+          <p>Entre no mundo 3D, escolha materiais e comece a montar suas primeiras construções.</p>
+          <button class="button button-primary world-launch-button" id="enter-world-button" type="button">Construir no mundo 3D <span>→</span></button>
+        </aside>
+      </div>
+      <p class="feedback-message lobby-feedback" id="lobby-feedback" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="world-view hidden" id="world-view" aria-labelledby="world-title">
+      <div class="world-heading">
+        <button class="back-button" id="exit-world-button" type="button"><span>←</span> Voltar ao lobby</button>
+        <span class="local-tag"><span></span> MODO DE CONSTRUÇÃO</span>
+      </div>
+      <div class="world-intro">
+        <div>
+          <p class="eyebrow">MODO CRIATIVO LOCAL</p>
+          <h1 id="world-title">Hora de <span class="text-gradient">construir.</span></h1>
+          <p class="hero-description">Escolha um bloco na hotbar, mire no terreno e construa. Sua área de criação cobre o chão inteiro do cenário.</p>
+        </div>
+        <div class="world-status-card">
+          <span class="code-label">CONSTRUÇÃO</span>
+          <strong id="world-status">Clique esquerdo: colocar · direito: remover</strong>
+        </div>
+      </div>
+      <div class="world-frame" id="world-frame">
+        <div class="world-canvas-host" id="world-canvas-host"></div>
+        <div class="world-scene-label"><span></span> MUNDO DE CONSTRUÇÃO</div>
+        <div class="world-build-hud">
+          <span>BLOCOS <strong id="world-block-count">0/500</strong></span>
+          <span>SELECIONADO <strong id="selected-block-name">Grama</strong></span>
+        </div>
+        <div class="world-crosshair" aria-hidden="true"></div>
+        <div class="world-start-hint" id="world-start-hint">
+          <span class="hint-kicker">SEU MUNDO ESTÁ PRONTO</span>
+          <strong>Clique para construir</strong>
+          <span>WASD para andar · mouse para mirar · clique esquerdo para colocar e direito para remover.</span>
+        </div>
+        <div class="world-build-feedback" id="build-feedback" aria-live="polite">Selecionado: Grama</div>
+        <div class="world-hotbar" id="world-hotbar" aria-label="Barra de seleção de blocos">
+          <button class="hotbar-slot is-selected" type="button" data-block-index="0" aria-label="Selecionar bloco de grama" aria-pressed="true"><kbd>1</kbd><span class="block-swatch swatch-grass"></span><span>Grama</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="1" aria-label="Selecionar bloco de terra" aria-pressed="false"><kbd>2</kbd><span class="block-swatch swatch-dirt"></span><span>Terra</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="2" aria-label="Selecionar bloco de pedra" aria-pressed="false"><kbd>3</kbd><span class="block-swatch swatch-stone"></span><span>Pedra</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="3" aria-label="Selecionar bloco de madeira" aria-pressed="false"><kbd>4</kbd><span class="block-swatch swatch-wood"></span><span>Madeira</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="4" aria-label="Selecionar tábuas" aria-pressed="false"><kbd>5</kbd><span class="block-swatch swatch-planks"></span><span>Tábuas</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="5" aria-label="Selecionar tijolos" aria-pressed="false"><kbd>6</kbd><span class="block-swatch swatch-brick"></span><span>Tijolos</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="6" aria-label="Selecionar areia" aria-pressed="false"><kbd>7</kbd><span class="block-swatch swatch-sand"></span><span>Areia</span></button>
+          <button class="hotbar-slot" type="button" data-block-index="7" aria-label="Selecionar vidro" aria-pressed="false"><kbd>8</kbd><span class="block-swatch swatch-glass"></span><span>Vidro</span></button>
+        </div>
+        <div class="world-control-strip">
+          <span><b>W A S D</b> Mover</span>
+          <span><b>MOUSE</b> Mirar</span>
+          <span><b>ESQ.</b> Colocar</span>
+          <span><b>DIR.</b> Remover</span>
+          <span><b>1–8</b> Blocos</span>
+          <span><b>ESC</b> Cursor</span>
+        </div>
+      </div>
+      <p class="world-footnote">Etapa 3: construção local livre com 8 materiais, até 500 blocos e altura máxima de 12 blocos. A sincronização das construções entre jogadores e os terrenos individuais serão implementados nas próximas etapas.</p>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
