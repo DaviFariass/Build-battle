@@ -46,6 +46,8 @@ Os jogadores criam ou entram em salas por código, votam em um tema entre três 
 | Fase F — efeitos sonoros sintetizados sem arquivos externos | Implementado para blocos, Undo, votos, contagem, início/fim de fase e vitória |
 | Fase F — transições entre telas e fases | Implementado com respeito à preferência de movimento reduzido |
 | Fase F — perfis gráficos | Implementado: baixa, média e alta; ajusta pixel ratio e sombras do Three.js |
+| Tela inicial — layout ampliado em duas colunas, paisagem voxel CSS e visual inspirado em jogos de blocos | Implementado nesta atualização |
+| Tela cheia — botão no cabeçalho usando a Fullscreen API do navegador, com retorno por Esc | Implementado nesta atualização |
 
 > B1 e B2 foram integradas nesta atualização e passaram nos testes automatizados. A validação visual e o teste manual ponta a ponta no navegador do usuário ainda precisam ser feitos.
 
