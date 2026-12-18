@@ -255,3 +255,19 @@ Durante a avaliação:
 Ao terminar a rodada, o mundo 3D também mostra uma ação para voltar ao lobby e abrir o pódio. Se ninguém votar, o resultado informa que não houve avaliações e não apresenta um vencedor fictício com zero pontos.
 
 A suíte automatizada da correção da votação passou com 142 testes naquela atualização; a suíte completa foi ampliada para 153 testes após a Fase F. A validação visual, sonora e multiplayer deve ser confirmada no navegador local.
+
+## Redesign do lobby
+
+A segunda tela (lobby após criar ou entrar em uma sala) recebeu um layout voxel alinhado à tela inicial: cabeçalho de navegação, banner ilustrado com paisagem feita em CSS, cartão de código da sala, votação de temas em destaque, grade de participantes e painel de acesso ao mundo 3D. A página aproveita uma largura maior em monitores e mantém disposição responsiva em tablets e celulares. A paisagem decorativa é local, sem imagens ou serviços externos.
+
+Os elementos funcionais existentes foram preservados: sair da sala, copiar código, votar em temas, acompanhar estado e resultado da votação, visualizar jogadores, abrir o mundo, consultar o pódio e iniciar nova rodada. O botão de tela cheia do cabeçalho também continua disponível no lobby.
+
+
+**Validação automatizada do redesign do lobby:** a suíte completa passou com 161 testes e 0 falhas nesta atualização. A aparência final, responsividade e comportamento multiplayer ainda devem ser conferidos no navegador local.
+
+
+## Janela expansível do mundo 3D
+
+Ao abrir **Construir no mundo 3D**, a experiência ocupa toda a área visível do navegador e solicita tela cheia nativa quando o navegador permite. A barra superior oferece três ações: voltar ao lobby, transformar o jogo em janela flutuante ou minimizá-lo.
+
+No modo janela, é possível arrastar a barra superior para posicionar o jogo e usar a alça nativa no canto inferior direito para redimensioná-lo. A posição e o tamanho são lembrados neste navegador. Ao minimizar, a partida continua ativa e pode ser restaurada pela barra no canto inferior direito. O renderer do Three.js acompanha o redimensionamento por `ResizeObserver` e reduz a renderização enquanto a janela está minimizada.

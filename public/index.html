@@ -12,6 +12,7 @@
   <script src="/settings.js" defer></script>
   <script src="/display-controls.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/world-window-controls.js" defer></script>
   <script type="module" src="/world.js"></script>
 </head>
 <body>
@@ -127,6 +128,17 @@
       </div>
 
       <div class="lobby-hero">
+      <div class="lobby-hero-art" aria-hidden="true">
+        <span class="lobby-art-sun"></span>
+        <span class="lobby-art-cloud lobby-cloud-one"></span>
+        <span class="lobby-art-cloud lobby-cloud-two"></span>
+        <span class="lobby-art-hill lobby-hill-far"></span>
+        <span class="lobby-art-hill lobby-hill-near"></span>
+        <span class="lobby-art-ground"></span>
+        <span class="lobby-art-cube lobby-cube-one"></span>
+        <span class="lobby-art-cube lobby-cube-two"></span>
+        <span class="lobby-art-cube lobby-cube-three"></span>
+      </div>
         <div>
           <p class="eyebrow">O PONTO DE ENCONTRO</p>
           <h1 id="lobby-title">Lobby da <span class="text-gradient">batalha.</span></h1>
@@ -205,9 +217,27 @@
     </section>
 
     <section class="world-view hidden" id="world-view" aria-labelledby="world-title">
-      <div class="world-heading">
-        <button class="back-button" id="exit-world-button" type="button"><span>←</span> Voltar ao lobby</button>
-        <span class="local-tag"><span></span> MODO DE CONSTRUÇÃO</span>
+      <header class="world-window-toolbar" id="world-window-toolbar">
+        <button class="world-window-lobby-button" id="exit-world-button" type="button" title="Voltar ao lobby">
+          <span aria-hidden="true">←</span><span>Lobby</span>
+        </button>
+        <div class="world-window-drag-handle" id="world-window-drag-handle" aria-label="Arrastar janela do mundo 3D">
+          <span class="world-window-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <strong>VOXEL<span>BATTLE</span></strong>
+          <small>MUNDO 3D</small>
+        </div>
+        <div class="world-window-actions">
+          <button id="world-window-minimize" type="button" title="Minimizar mundo" aria-label="Minimizar mundo">—</button>
+          <button id="world-window-mode-toggle" type="button" title="Abrir em janela" aria-label="Abrir mundo em janela">
+            <span aria-hidden="true">▢</span><span data-world-window-mode-label>Janela</span>
+          </button>
+        </div>
+      </header>
+      <div class="world-window-minimized-bar hidden" id="world-window-minimized-bar">
+        <span class="world-window-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <strong>VOXELBATTLE · Mundo minimizado</strong>
+        <button id="world-window-restore-button" type="button">Restaurar</button>
+        <button id="world-window-exit-minimized" type="button" aria-label="Voltar ao lobby" title="Voltar ao lobby">×</button>
       </div>
       <div class="world-intro world-intro-compact">
         <div>

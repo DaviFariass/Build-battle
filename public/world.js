@@ -51,6 +51,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       return;
     }
 
+    window.voxelWorldWindow?.openFullscreen();
     enterButton.disabled = true;
     const originalLabel = enterButton.textContent;
     enterButton.textContent = 'Carregando terrenos...';
@@ -67,6 +68,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       window.voxelSettings?.animate(worldView);
       activeWorld = createWorld(response.state);
     } catch (error) {
+      window.voxelWorldWindow?.returnToPage();
       if (lobbyFeedback) lobbyFeedback.textContent = error.message;
     } finally {
       enterButton.disabled = false;
@@ -77,6 +79,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
   worldResultsLobbyButton?.addEventListener('click', () => exitButton?.click());
 
   exitButton.addEventListener('click', () => {
+    window.voxelWorldWindow?.returnToPage();
     activeWorld?.dispose();
     activeWorld = null;
     worldView.classList.add('hidden');
@@ -2200,6 +2203,10 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
+    const worldResizeObserver = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => resizeRenderer())
+      : null;
+    worldResizeObserver?.observe(canvasHost);
     resizeRenderer();
 
     function animate(now) {
@@ -2277,7 +2284,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       updateRemoteAvatars(delta);
       updatePlotWeather(delta, now / 1000);
       updatePlacementPreview();
-      renderer.render(scene, camera);
+      if (!worldView.classList.contains('is-minimized')) renderer.render(scene, camera);
     }
     animationFrame = requestAnimationFrame(animate);
     statusLabel.textContent = 'WASD mover · F alterna voo · Espaço pula/sobe · Ctrl desce no voo';
@@ -2310,6 +2317,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         document.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', clearKeys);
         window.removeEventListener('resize', onResize);
+        worldResizeObserver?.disconnect();
         window.removeEventListener('voxel:settings-changed', onVisualSettingsChanged);
         socket.off('build:block-placed', onSynchronizedBlockPlaced);
         socket.off('build:block-removed', onSynchronizedBlockRemoved);
