@@ -41,7 +41,11 @@ Os jogadores criam ou entram em salas por código, votam em um tema entre três 
 | Fase C1 — frustum culling por chunk e colisão por consulta espacial local | Implementado no cliente; evita percorrer todos os blocos em cada atualização de movimento |
 | Fase D1 — cores sólidas independentes por terreno | Implementado e sincronizado |
 | Fase D2 — horário e clima independentes por terreno | Implementado e sincronizado |
-| Fase D3 — fundos de apresentação por terreno | Implementado neste pacote; aguardando validação visual
+| Fase D3 — fundos de apresentação por terreno, inspeção anônima e placa frontal oculta | Implementado; validado manualmente pelo usuário
+| Fase F — menu de configurações local e preferências persistidas | Implementado: áudio, volume, partículas, qualidade gráfica e movimento reduzido |
+| Fase F — efeitos sonoros sintetizados sem arquivos externos | Implementado para blocos, Undo, votos, contagem, início/fim de fase e vitória |
+| Fase F — transições entre telas e fases | Implementado com respeito à preferência de movimento reduzido |
+| Fase F — perfis gráficos | Implementado: baixa, média e alta; ajusta pixel ratio e sombras do Three.js |
 
 > B1 e B2 foram integradas nesta atualização e passaram nos testes automatizados. A validação visual e o teste manual ponta a ponta no navegador do usuário ainda precisam ser feitos.
 
@@ -169,7 +173,7 @@ Execute:
 npm test
 ```
 
-**Última execução da Fase D3: 137 testes aprovados, 0 falhas.** Isso valida as regras do servidor e a estrutura da interface; não substitui o teste visual no navegador.
+**Última execução da Fase F: 153 testes aprovados, 0 falhas.** Isso valida regras, preferências, integrações e estrutura da interface; não substitui o teste visual e auditivo no navegador.
 
 ## Desempenho — Fase C1
 
@@ -209,11 +213,17 @@ Cada jogador pode escolher um fundo decorativo para ser exibido apenas quando su
 
 Na apresentação, a placa que ficava à frente da construção é ocultada. O avaliador pode clicar na área 3D para capturar o mouse, olhar ao redor e caminhar pelo entorno do terreno com WASD/Shift. O deslocamento fica limitado à área de inspeção daquele terreno; ferramentas de construção, hotbar, remoção e Undo permanecem bloqueados. O fundo decorativo é composto por geometria simples e não altera o piso, o clima ou o horário global da arena.
 
+## Polimento final — Fase F
+
+O menu de configurações fica no topo da interface e salva as preferências em `localStorage`, somente neste navegador. É possível ativar/desativar efeitos sonoros, regular o volume, ligar/desligar partículas climáticas, escolher qualidade gráfica (baixa, média ou alta) e reduzir animações. Restaurar padrão redefine essas opções.
+
+Os efeitos sonoros são sintetizados com Web Audio API, sem baixar arquivos ou acessar serviços externos. Há sons curtos para colocar/remover blocos, desfazer, votar, contagem regressiva, início da construção, início da avaliação e resultado. O navegador pode exigir uma interação do usuário antes de liberar áudio; abrir o menu de configurações ou realizar uma ação do jogo ativa o contexto de áudio.
+
+As transições entre fases e telas usam animações discretas. A opção **Reduzir animações** e a preferência de acessibilidade do sistema operacional diminuem/removem esses movimentos. Os perfis gráficos alteram o limite de pixel ratio e a resolução/sombra direcional; a opção Baixa desativa sombras para priorizar desempenho.
+
 ## Próximas melhorias
 
-- **Fase D3 (implementada neste pacote):** fundo decorativo por terreno durante a avaliação, placa frontal oculta e inspeção livre limitada ao entorno da construção.
-- **Fase E:** ferramentas Pro — seleção de região, Fill, Copy, Paste, Cut e undo de área.
-- **Fase F:** polimento visual, sons, configurações, testes adicionais e documentação.
+As ferramentas Pro da antiga Fase E (seleção de região, Fill, Copy, Paste, Cut e operações em área) foram deliberadamente deixadas fora do escopo. O próximo trabalho deve partir de testes manuais da Fase F e correções encontradas no navegador, sem presumir que qualquer recurso opcional foi validado visualmente.
 
 ## Regras de desenvolvimento
 
@@ -227,3 +237,19 @@ Na apresentação, a placa que ficava à frente da construção é ocultada. O a
 ## Licença
 
 MIT. Consulte [`LICENSE`](./LICENSE).
+
+
+## Correção da votação e do pódio — dezembro de 2026
+
+O painel de votação durante a apresentação agora é uma camada flutuante sobre o mundo 3D, com prioridade visual e interação própria. Antes, o elemento estava no fluxo normal do quadro, atrás do canvas do Three.js, o que podia impedir que os sete botões fossem vistos ou clicados.
+
+Durante a avaliação:
+- o painel de votação fica visível sobre o cenário;
+- os botões recebem cliques normalmente;
+- a dica central de captura do mouse, hotbar e ferramentas de construção são ocultadas para não cobrir a obra;
+- o cursor fica liberado ao começar cada apresentação; para inspecionar a construção, clique no cenário para capturar o mouse e pressione ESC para voltar a votar;
+- a votação continua impedindo voto próprio, voto duplicado e notas fora da escala de sete níveis.
+
+Ao terminar a rodada, o mundo 3D também mostra uma ação para voltar ao lobby e abrir o pódio. Se ninguém votar, o resultado informa que não houve avaliações e não apresenta um vencedor fictício com zero pontos.
+
+A suíte automatizada da correção da votação passou com 142 testes naquela atualização; a suíte completa foi ampliada para 153 testes após a Fase F. A validação visual, sonora e multiplayer deve ser confirmada no navegador local.

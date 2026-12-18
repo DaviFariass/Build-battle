@@ -8,6 +8,8 @@
   <title>Voxel Build Battle</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/socket.io/socket.io.js" defer></script>
+  <script src="/settings-core.js" defer></script>
+  <script src="/settings.js" defer></script>
   <script src="/app.js" defer></script>
   <script type="module" src="/world.js"></script>
 </head>
@@ -18,9 +20,14 @@
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <span>VOXEL<span class="brand-accent">BATTLE</span></span>
     </a>
-    <div class="connection-pill" id="connection-pill">
-      <span class="connection-dot"></span>
-      <span id="connection-label">Conectando ao servidor local...</span>
+    <div class="topbar-actions">
+      <div class="connection-pill" id="connection-pill">
+        <span class="connection-dot"></span>
+        <span id="connection-label">Conectando ao servidor local...</span>
+      </div>
+      <button class="settings-open-button" id="settings-open-button" type="button" aria-label="Abrir configurações" title="Configurações">
+        <span aria-hidden="true">⚙</span>
+      </button>
     </div>
   </header>
 
@@ -140,8 +147,8 @@
       <section class="results-panel hidden" id="results-panel" aria-live="polite">
         <div class="results-heading">
           <p class="eyebrow">RESULTADO DA BATALHA</p>
-          <h2>O pódio dos <span class="text-gradient">construtores.</span></h2>
-          <p class="results-subtitle">As avaliações foram contabilizadas. Confira os destaques da rodada!</p>
+          <h2 id="results-title">O pódio dos <span class="text-gradient">construtores.</span></h2>
+          <p class="results-subtitle" id="results-subtitle">As avaliações foram contabilizadas. Confira os destaques da rodada!</p>
         </div>
         <div class="results-podium" id="results-podium"></div>
         <div class="results-ranking" id="results-ranking" aria-label="Classificação completa"></div>
@@ -269,6 +276,56 @@
       </div>
     </section>
   </main>
+
+  <div class="settings-overlay hidden" id="settings-overlay" aria-hidden="true">
+    <section class="settings-dialog" id="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+      <header class="settings-dialog-header">
+        <div>
+          <p class="eyebrow">AJUSTE SUA PARTIDA</p>
+          <h2 id="settings-title">Configurações</h2>
+          <p>Preferências salvas neste navegador.</p>
+        </div>
+        <button class="settings-close-button" id="settings-close-button" type="button" aria-label="Fechar configurações">×</button>
+      </header>
+
+      <div class="settings-section">
+        <h3>Áudio</h3>
+        <label class="settings-toggle-row" for="setting-sounds-enabled">
+          <span><strong>Efeitos sonoros</strong><small>Blocos, votos, contagem e resultados.</small></span>
+          <input id="setting-sounds-enabled" type="checkbox" checked>
+        </label>
+        <label class="settings-range-row" for="setting-volume">
+          <span><strong>Volume geral</strong><output id="setting-volume-value" for="setting-volume">65%</output></span>
+          <input id="setting-volume" type="range" min="0" max="100" step="5" value="65">
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <h3>Visual</h3>
+        <label class="settings-toggle-row" for="setting-particles-enabled">
+          <span><strong>Partículas climáticas</strong><small>Chuva e neve nos terrenos.</small></span>
+          <input id="setting-particles-enabled" type="checkbox" checked>
+        </label>
+        <label class="settings-select-row" for="setting-graphics-quality">
+          <span><strong>Qualidade gráfica</strong><small>Afeta resolução e sombras do mundo 3D.</small></span>
+          <select id="setting-graphics-quality">
+            <option value="low">Baixa · melhor desempenho</option>
+            <option value="medium">Média · equilibrada</option>
+            <option value="high" selected>Alta · melhor qualidade</option>
+          </select>
+        </label>
+        <label class="settings-toggle-row" for="setting-reduced-motion">
+          <span><strong>Reduzir animações</strong><small>Desativa transições decorativas da interface.</small></span>
+          <input id="setting-reduced-motion" type="checkbox">
+        </label>
+      </div>
+
+      <footer class="settings-dialog-footer">
+        <button class="button button-secondary settings-reset-button" id="settings-reset-button" type="button">Restaurar padrão</button>
+        <button class="button button-primary" id="settings-done-button" type="button">Concluído</button>
+      </footer>
+    </section>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

@@ -11,6 +11,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
   const worldFrame = document.querySelector('#world-frame');
   const statusLabel = document.querySelector('#world-status');
   const startHint = document.querySelector('#world-start-hint');
+  const worldResultsOverlay = document.querySelector('#world-results-overlay');
+  const worldResultsLobbyButton = document.querySelector('#world-results-lobby-button');
   const hotbar = document.querySelector('#world-hotbar');
   const blockNameLabel = document.querySelector('#selected-block-name');
   const blockCountLabel = document.querySelector('#world-block-count');
@@ -62,6 +64,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       });
       lobbyView.classList.add('hidden');
       worldView.classList.remove('hidden');
+      window.voxelSettings?.animate(worldView);
       activeWorld = createWorld(response.state);
     } catch (error) {
       if (lobbyFeedback) lobbyFeedback.textContent = error.message;
@@ -71,11 +74,14 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     }
   });
 
+  worldResultsLobbyButton?.addEventListener('click', () => exitButton?.click());
+
   exitButton.addEventListener('click', () => {
     activeWorld?.dispose();
     activeWorld = null;
     worldView.classList.add('hidden');
     lobbyView.classList.remove('hidden');
+    window.voxelSettings?.animate(lobbyView);
   });
 
   function createWorld(buildState) {
@@ -89,6 +95,12 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       maxZ: Math.max(...plotList.map((plot) => plot.maxZ)) + 2,
     } : { minX: -62, maxX: 62, minZ: -50, maxZ: 50 };
     const arenaBounds = buildState?.arena?.bounds || inferredBounds;
+    const settingsCore = window.VoxelSettingsCore;
+    let visualSettings = window.voxelSettings?.getSettings?.() || {
+      soundsEnabled: true, volume: 65, particlesEnabled: true, graphicsQuality: 'high', reducedMotion: false,
+    };
+    const initialGraphicsProfile = settingsCore?.getGraphicsProfile(visualSettings.graphicsQuality)
+      || { pixelRatioCap: 1.75, shadows: true, shadowMapSize: 2048 };
     const hubBounds = buildState?.arena?.hub || { minX: -18, maxX: 18, minZ: -18, maxZ: 18 };
     if (!socket?.connected || !ownPlot) {
       if (lobbyFeedback) lobbyFeedback.textContent = 'Não foi possível identificar seu terreno nesta sala.';
@@ -106,11 +118,11 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       return { dispose() {} };
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialGraphicsProfile.pixelRatioCap));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = initialGraphicsProfile.shadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.setAttribute('aria-label', 'Mundo 3D em blocos. Clique para capturar o mouse.');
     canvasHost.replaceChildren(renderer.domElement);
@@ -142,7 +154,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const sun = new THREE.DirectionalLight(0xfff1d5, 2.35);
     sun.position.set(-55, 82, 36);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(initialGraphicsProfile.shadowMapSize, initialGraphicsProfile.shadowMapSize);
     sun.shadow.camera.left = -72;
     sun.shadow.camera.right = 72;
     sun.shadow.camera.top = 60;
@@ -173,6 +185,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const sceneObjects = [];
     const plotVisualObjects = [];
     const plotWeatherSystems = [];
+    const weatherParticleObjects = [];
     let reviewBackdropGroup = null;
     let reviewMovementBounds = null;
 
@@ -229,6 +242,34 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       });
       plotVisualObjects.length = 0;
       plotWeatherSystems.length = 0;
+      weatherParticleObjects.length = 0;
+    }
+
+    function applyWorldVisualSettings(nextSettings = visualSettings, changedKeys = null) {
+      const previous = visualSettings;
+      visualSettings = settingsCore?.normalizeSettings(nextSettings) || { ...visualSettings, ...nextSettings };
+      const qualityChanged = !changedKeys || changedKeys.includes('graphicsQuality')
+        || previous.graphicsQuality !== visualSettings.graphicsQuality;
+      const particlesChanged = !changedKeys || changedKeys.includes('particlesEnabled')
+        || previous.particlesEnabled !== visualSettings.particlesEnabled;
+      if (qualityChanged) {
+        const profile = settingsCore?.getGraphicsProfile(visualSettings.graphicsQuality)
+          || { pixelRatioCap: 1.75, shadows: true, shadowMapSize: 2048 };
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap));
+        renderer.shadowMap.enabled = profile.shadows;
+        sun.castShadow = profile.shadows;
+        sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+        sun.shadow.needsUpdate = true;
+      }
+      if (particlesChanged) {
+        weatherParticleObjects.forEach((particles) => {
+          particles.visible = visualSettings.particlesEnabled;
+        });
+      }
+    }
+
+    function onVisualSettingsChanged(event) {
+      if (event?.detail) applyWorldVisualSettings(event.detail, event.detail.changedKeys || null);
     }
 
     function clearReviewBackdrop() {
@@ -392,6 +433,9 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       const particles = isRain
         ? new THREE.LineSegments(weatherGeometry, weatherMaterial)
         : new THREE.Points(weatherGeometry, weatherMaterial);
+      particles.visible = visualSettings.particlesEnabled;
+      particles.userData.isWeatherParticle = true;
+      weatherParticleObjects.push(particles);
       particles.frustumCulled = false;
       particles.renderOrder = 3;
       scene.add(particles);
@@ -412,6 +456,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     }
 
     function updatePlotWeather(delta, elapsedSeconds) {
+      if (!visualSettings.particlesEnabled) return;
       for (const system of plotWeatherSystems) {
         const isRain = system.weatherId === 'rain';
         const stride = isRain ? 6 : 3;
@@ -996,10 +1041,17 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       worldFrame.classList.toggle('is-build-ended', phase === 'build-ended' || phase === 'reviewing' || phase === 'results');
       worldFrame.classList.toggle('is-reviewing', phase === 'reviewing');
       worldFrame.classList.toggle('is-results', phase === 'results');
+      worldResultsOverlay?.classList.toggle('hidden', phase !== 'results');
       updateUndoButton(buildState.undoCount || 0);
 
       if (phase !== lastRenderedGamePhase) {
         lastRenderedGamePhase = phase;
+        const phaseTarget = phase === 'reviewing'
+          ? document.querySelector('#review-panel-world')
+          : phase === 'results'
+            ? worldResultsOverlay
+            : document.querySelector('#world-theme-banner');
+        if (phaseTarget && !phaseTarget.classList.contains('hidden')) window.voxelSettings?.animate(phaseTarget);
         if (phase === 'building') {
           if (buildFeedback) buildFeedback.textContent = 'Construção liberada! Você tem 5 minutos.';
           if (statusLabel) statusLabel.textContent = 'Construção liberada · 5 minutos para construir.';
@@ -1379,6 +1431,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
           updateUndoButton(response.undoCount);
         }
         if (buildFeedback) buildFeedback.textContent = successMessage;
+        window.voxelSettings?.play(eventName === 'build:place' ? 'block-place' : 'block-break');
       });
     }
 
@@ -1885,6 +1938,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         }
         buildState.undoCount = response.undoCount;
         updateUndoButton(response.undoCount);
+        window.voxelSettings?.play('undo');
         if (buildFeedback) buildFeedback.textContent = response.action === 'remove'
           ? 'Último bloco colocado removido.'
           : 'Último bloco removido restaurado.';
@@ -1968,7 +2022,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       lastFocusedReviewKey = `${review.id}:${review.index}`;
       addPlotVisuals(buildState.plots);
       addReviewBackdrop(plot);
-      if (statusLabel) statusLabel.textContent = `Observando construção ${review.index} de ${review.total} · avaliação anônima.`;
+      if (statusLabel) statusLabel.textContent = `Construção ${review.index} de ${review.total} · clique no cenário para inspecionar; pressione ESC para votar.`;
     }
 
     if (gameState?.phase === 'reviewing' && gameState.review) focusReviewPlot(gameState.review);
@@ -1993,6 +2047,13 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     function updateMovementMode() {
       if (movementModeLabel) movementModeLabel.textContent = flightMode ? 'VOANDO' : 'A PÉ';
       worldFrame.classList.toggle('is-flying', flightMode);
+      if (gameState?.phase === 'reviewing') {
+        if (buildFeedback) buildFeedback.textContent = 'Avaliação: construção bloqueada para edição.';
+        if (document.pointerLockElement === renderer.domElement && statusLabel) {
+          statusLabel.textContent = 'INSPEÇÃO · mova-se com WASD · ESC libera o cursor para votar';
+        }
+        return;
+      }
       if (buildFeedback) {
         buildFeedback.textContent = flightMode
           ? 'Modo voo ativado · Espaço sobe · Ctrl desce · F desativa.'
@@ -2077,7 +2138,9 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       worldFrame.classList.toggle('is-locked', locked);
       if (locked) updateMovementMode();
       else {
-        statusLabel.textContent = 'Clique no cenário para continuar';
+        statusLabel.textContent = gameState?.phase === 'reviewing'
+          ? 'Cursor livre para votar · clique no cenário para inspecionar a construção.'
+          : 'Clique no cenário para continuar';
         clearKeys();
       }
     }
@@ -2127,6 +2190,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     document.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', clearKeys);
     window.addEventListener('resize', onResize);
+    window.addEventListener('voxel:settings-changed', onVisualSettingsChanged);
+    applyWorldVisualSettings(visualSettings);
 
     function resizeRenderer() {
       const width = Math.max(1, canvasHost.clientWidth);
@@ -2245,6 +2310,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         document.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', clearKeys);
         window.removeEventListener('resize', onResize);
+        window.removeEventListener('voxel:settings-changed', onVisualSettingsChanged);
         socket.off('build:block-placed', onSynchronizedBlockPlaced);
         socket.off('build:block-removed', onSynchronizedBlockRemoved);
         socket.off('build:plots', onPlotsUpdated);

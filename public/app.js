@@ -32,6 +32,8 @@
     resultsPanel: document.querySelector('#results-panel'),
     resultsPodium: document.querySelector('#results-podium'),
     resultsRanking: document.querySelector('#results-ranking'),
+    resultsTitle: document.querySelector('#results-title'),
+    resultsSubtitle: document.querySelector('#results-subtitle'),
     resultsNextRoundHint: document.querySelector('#results-next-round-hint'),
     nextRoundButton: document.querySelector('#next-round-button'),
   };
@@ -53,6 +55,8 @@
     resumeInProgress: false,
     lastResumeAttemptSocketId: null,
     resumeToken: null,
+    lastObservedPhase: null,
+    lastCountdownSecond: null,
   };
 
   const ROOM_SESSION_KEY = 'voxel-build-battle-room-session';
@@ -153,6 +157,7 @@
     elements.lobbyView.classList.remove('hidden');
     setFeedback(elements.lobbyFeedback, '');
     renderRoom(room);
+    window.voxelSettings?.animate(elements.lobbyView);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -212,6 +217,57 @@
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
 
+  function handlePhaseFeedback(game) {
+    if (!game?.phase) return;
+    const phase = game.phase;
+    const previousPhase = state.lastObservedPhase;
+    if (phase !== previousPhase) {
+      state.lastObservedPhase = phase;
+      state.lastCountdownSecond = null;
+      document.body.dataset.gamePhase = phase;
+
+      if (previousPhase !== null) {
+        const soundByPhase = {
+          'theme-selected': 'theme',
+          'build-countdown': 'countdown-start',
+          building: 'build-start',
+          'build-ended': 'finish',
+          reviewing: 'review',
+          results: game.results?.some((result) => Number(result.votesReceived) > 0) ? 'victory' : 'finish',
+        };
+        const sound = soundByPhase[phase];
+        if (sound) window.voxelSettings?.play(sound);
+      }
+
+      const targetByPhase = {
+        'theme-voting': '.theme-panel',
+        'theme-selected': '.theme-result',
+        'build-countdown': '#world-theme-banner, .theme-result',
+        building: '#world-theme-banner',
+        'build-ended': '#review-panel-lobby',
+        reviewing: '#review-panel-lobby, #review-panel-world',
+        results: '#results-panel, #world-results-overlay',
+      };
+      const targets = targetByPhase[phase]
+        ? document.querySelectorAll(targetByPhase[phase])
+        : [];
+      targets.forEach((element) => {
+        if (!element.classList.contains('hidden')) window.voxelSettings?.animate(element);
+      });
+      window.dispatchEvent(new CustomEvent('voxel:phase-transition', {
+        detail: { phase, previousPhase },
+      }));
+    }
+
+    if (phase === 'build-countdown' && Number.isFinite(game.countdownEndsAt)) {
+      const remainingSecond = Math.ceil((game.countdownEndsAt - Date.now()) / 1000);
+      if (remainingSecond >= 1 && remainingSecond <= 5 && remainingSecond !== state.lastCountdownSecond) {
+        state.lastCountdownSecond = remainingSecond;
+        window.voxelSettings?.play('countdown-tick');
+      }
+    }
+  }
+
   function getPhaseDeadline(game) {
     if (!game) return null;
     if (game.phase === 'theme-selected') return game.resultEndsAt;
@@ -223,6 +279,7 @@
   function updateGamePhaseLabels(room = state.currentRoom) {
     const game = room?.game;
     if (!game) return;
+    handlePhaseFeedback(game);
 
     const deadline = getPhaseDeadline(game);
     const remaining = deadline ? Math.max(0, deadline - Date.now()) : 0;
@@ -271,6 +328,7 @@
     }
 
     const phase = game.phase || 'lobby';
+    handlePhaseFeedback(game);
     const selectedTheme = game.selectedTheme;
     elements.worldThemeBanner.classList.toggle('hidden', !selectedTheme);
     elements.worldThemeName.textContent = selectedTheme ? `${selectedTheme.emoji} ${selectedTheme.name}` : '';
@@ -474,6 +532,7 @@
       const response = await send('review:vote', { score });
       state.myReviewVotes.add(review.plotId);
       if (response.game && state.currentRoom) state.currentRoom.game = response.game;
+      window.voxelSettings?.play('vote');
       showToast('Avaliação registrada!');
     } catch (error) {
       setFeedback(elements.lobbyFeedback, error.message);
@@ -488,55 +547,83 @@
     if (game?.phase !== 'results') return;
     elements.resultsPodium.replaceChildren();
     elements.resultsRanking?.replaceChildren();
-    const medals = ['🥇', '🥈', '🥉'];
-    const labels = ['1º LUGAR', '2º LUGAR', '3º LUGAR'];
-    (game.results || []).slice(0, 3).forEach((result, index) => {
-      const card = document.createElement('article');
-      card.className = `podium-card podium-place-${index + 1}`;
-      const medal = document.createElement('span');
-      medal.className = 'podium-medal';
-      medal.textContent = medals[index];
-      const place = document.createElement('span');
-      place.className = 'podium-place';
-      place.textContent = labels[index];
-      const name = document.createElement('strong');
-      name.className = 'podium-player-name';
-      name.textContent = result.playerName;
-      const score = document.createElement('span');
-      score.className = 'podium-score';
-      score.textContent = `${Number(result.averageScore).toFixed(2)} / 18 pts`;
-      const votes = document.createElement('small');
-      votes.textContent = result.submittedBuild === false
-        ? 'Não apresentou construção'
-        : `${result.votesReceived} avaliação(ões) · ${result.totalScore} pontos`;
-      card.append(medal, place, name, score, votes);
-      elements.resultsPodium.append(card);
-    });
 
-    (game.results || []).forEach((result) => {
-      const row = document.createElement('div');
-      row.className = 'ranking-row';
-      const rank = document.createElement('strong');
-      rank.className = 'ranking-position';
-      rank.textContent = `${result.rank}º`;
-      const player = document.createElement('span');
-      player.className = 'ranking-player';
-      player.textContent = result.playerName;
-      const status = document.createElement('small');
-      status.textContent = result.submittedBuild === false ? 'Sem construção' : `${result.votesReceived} votos recebidos`;
-      const points = document.createElement('strong');
-      points.className = 'ranking-points';
-      points.textContent = `${Number(result.averageScore).toFixed(2)} / 18`;
-      row.append(rank, player, status, points);
-      elements.resultsRanking?.append(row);
-    });
+    const results = Array.isArray(game.results) ? game.results : [];
+    const hasEvaluations = results.some((result) => Number(result.votesReceived) > 0);
+    if (elements.resultsTitle) {
+      if (hasEvaluations) {
+        const accent = document.createElement('span');
+        accent.className = 'text-gradient';
+        accent.textContent = 'construtores.';
+        elements.resultsTitle.replaceChildren(document.createTextNode('O pódio dos '), accent);
+      } else {
+        elements.resultsTitle.textContent = 'Rodada sem avaliações.';
+      }
+    }
+    if (elements.resultsSubtitle) {
+      elements.resultsSubtitle.textContent = hasEvaluations
+        ? 'As avaliações foram contabilizadas. Confira os destaques da rodada!'
+        : 'Nenhuma nota foi registrada. Não houve vencedor nesta rodada.';
+    }
+
+    if (!hasEvaluations) {
+      const empty = document.createElement('div');
+      empty.className = 'results-empty-state';
+      empty.textContent = 'Nenhuma avaliação foi recebida nesta rodada. Na próxima, confira se os botões de votação aparecem durante cada apresentação.';
+      elements.resultsPodium.append(empty);
+      elements.resultsRanking?.classList.add('hidden');
+    } else {
+      elements.resultsRanking?.classList.remove('hidden');
+      const medals = ['🥇', '🥈', '🥉'];
+      const labels = ['1º LUGAR', '2º LUGAR', '3º LUGAR'];
+      results.slice(0, 3).forEach((result, index) => {
+        const card = document.createElement('article');
+        card.className = `podium-card podium-place-${index + 1}`;
+        const medal = document.createElement('span');
+        medal.className = 'podium-medal';
+        medal.textContent = medals[index];
+        const place = document.createElement('span');
+        place.className = 'podium-place';
+        place.textContent = labels[index];
+        const name = document.createElement('strong');
+        name.className = 'podium-player-name';
+        name.textContent = result.playerName;
+        const score = document.createElement('span');
+        score.className = 'podium-score';
+        score.textContent = `${Number(result.averageScore).toFixed(2)} / 18 pts`;
+        const votes = document.createElement('small');
+        votes.textContent = result.submittedBuild === false
+          ? 'Não apresentou construção'
+          : `${result.votesReceived} avaliação(ões) · ${result.totalScore} pontos`;
+        card.append(medal, place, name, score, votes);
+        elements.resultsPodium.append(card);
+      });
+
+      results.forEach((result) => {
+        const row = document.createElement('div');
+        row.className = 'ranking-row';
+        const rank = document.createElement('strong');
+        rank.className = 'ranking-position';
+        rank.textContent = `${result.rank}º`;
+        const player = document.createElement('span');
+        player.className = 'ranking-player';
+        player.textContent = result.playerName;
+        const status = document.createElement('small');
+        status.textContent = result.submittedBuild === false ? 'Sem construção' : `${result.votesReceived} votos recebidos`;
+        const points = document.createElement('strong');
+        points.className = 'ranking-points';
+        points.textContent = `${Number(result.averageScore).toFixed(2)} / 18`;
+        row.append(rank, player, status, points);
+        elements.resultsRanking?.append(row);
+      });
+    }
 
     const isHost = room.hostId === state.socket?.id;
     elements.nextRoundButton.classList.toggle('hidden', !isHost);
     elements.nextRoundButton.disabled = state.startingNextRound;
     elements.nextRoundButton.textContent = state.startingNextRound ? 'Iniciando...' : 'Nova rodada →';
     elements.resultsNextRoundHint.textContent = isHost
-      ? 'Quando estiverem prontos, inicie uma nova votação de tema.'
+      ? (hasEvaluations ? 'Quando estiverem prontos, inicie uma nova votação de tema.' : 'Não houve votos. Você pode iniciar uma nova rodada.')
       : 'Aguardando o anfitrião iniciar a próxima rodada.';
   }
 
@@ -549,6 +636,7 @@
       if (state.currentRoom && response.game) state.currentRoom.game = response.game;
       state.myReviewVotes.clear();
       renderRoom(state.currentRoom);
+      window.voxelSettings?.play('ui');
       showToast('Nova votação iniciada!');
     } catch (error) {
       setFeedback(elements.lobbyFeedback, error.message);
@@ -567,6 +655,7 @@
       state.myThemeVote = themeId;
       if (state.currentRoom && response.game) state.currentRoom.game = response.game;
       renderThemePanel(state.currentRoom);
+      window.voxelSettings?.play('vote');
       showToast('Voto registrado!');
     } catch (error) {
       setFeedback(elements.lobbyFeedback, error.message);
@@ -585,6 +674,7 @@
       state.currentRoom = null;
       elements.lobbyView.classList.add('hidden');
       elements.homeView.classList.remove('hidden');
+      window.voxelSettings?.animate(elements.homeView);
       setFeedback(elements.homeFeedback, 'Você saiu da sala.', 'success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
