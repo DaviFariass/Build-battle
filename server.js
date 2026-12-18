@@ -41,7 +41,7 @@ function createBuildBattleServer() {
 
       socket.data.roomCode = result.room.code;
       socket.join(result.room.code);
-      reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code) });
+      reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code, socket.id), resumeToken: result.resumeToken });
       emitRoomState(result.room.code);
       emitBuildPlots(result.room.code);
     });
@@ -56,9 +56,36 @@ function createBuildBattleServer() {
 
       socket.data.roomCode = result.room.code;
       socket.join(result.room.code);
-      reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code) });
+      reply(acknowledge, { ok: true, room: roomManager.getPublicState(result.room.code, socket.id), resumeToken: result.resumeToken });
       emitRoomState(result.room.code);
       emitBuildPlots(result.room.code);
+    });
+
+    socket.on('room:resume', (payload, acknowledge) => {
+      if (socket.data.roomCode) {
+        return reply(acknowledge, { ok: false, error: 'Este navegador já está conectado a uma sala.' });
+      }
+
+      const result = roomManager.resumePlayer(payload?.code, socket.id, payload?.resumeToken);
+      if (!result.ok) return reply(acknowledge, result);
+
+      socket.data.roomCode = result.code;
+      socket.join(result.code);
+      const room = roomManager.getPublicState(result.code, socket.id);
+      const buildState = roomManager.getBuildState(result.code, socket.id);
+      reply(acknowledge, { ok: true, room, resumed: true, resumeToken: result.resumeToken });
+      if (buildState.ok) socket.emit('build:snapshot', buildState.state);
+      emitRoomState(result.code);
+      emitBuildPlots(result.code);
+
+      // Um token válido permite assumir a sessão anterior após a migração do estado.
+      if (result.previousSocketId && result.previousSocketId !== socket.id) {
+        const previousSocket = io.sockets.sockets.get(result.previousSocketId);
+        if (previousSocket) {
+          previousSocket.data.roomCode = null;
+          previousSocket.disconnect(true);
+        }
+      }
     });
 
     socket.on('room:leave', (_payload, acknowledge) => {
@@ -110,6 +137,48 @@ function createBuildBattleServer() {
       emitRoomState(roomCode);
     });
 
+    socket.on('plot:floor-color', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de personalizar seu terreno.' });
+
+      const result = roomManager.updatePlotFloorColor(roomCode, socket.id, payload?.colorId);
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitBuildPlots(roomCode);
+    });
+
+    socket.on('plot:presentation-backdrop', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de escolher o fundo da apresentação.' });
+
+      const result = roomManager.updatePlotPresentationBackdrop(
+        roomCode,
+        socket.id,
+        payload?.backdropId,
+      );
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitBuildPlots(roomCode);
+    });
+
+    socket.on('plot:environment', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de personalizar seu terreno.' });
+
+      const result = roomManager.updatePlotEnvironment(
+        roomCode,
+        socket.id,
+        payload?.timeOfDayId,
+        payload?.weatherId,
+      );
+      if (!result.ok) return reply(acknowledge, result);
+
+      reply(acknowledge, result);
+      emitBuildPlots(roomCode);
+    });
+
     socket.on('build:request-state', (_payload, acknowledge) => {
       const roomCode = socket.data.roomCode;
       if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de abrir seu terreno.' });
@@ -125,7 +194,7 @@ function createBuildBattleServer() {
       if (!result.ok) return reply(acknowledge, result);
 
       io.to(roomCode).emit('build:block-placed', result.block);
-      reply(acknowledge, { ok: true, block: result.block });
+      reply(acknowledge, { ok: true, block: result.block, undoCount: result.undoCount });
     });
 
     socket.on('build:remove', (payload, acknowledge) => {
@@ -136,30 +205,50 @@ function createBuildBattleServer() {
       if (!result.ok) return reply(acknowledge, result);
 
       io.to(roomCode).emit('build:block-removed', result.block);
-      reply(acknowledge, { ok: true, block: result.block });
+      reply(acknowledge, { ok: true, block: result.block, undoCount: result.undoCount });
+    });
+
+    socket.on('build:undo', (_payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de desfazer uma ação.' });
+
+      const result = roomManager.undoBuildAction(roomCode, socket.id);
+      if (!result.ok) return reply(acknowledge, result);
+
+      if (result.action === 'remove') io.to(roomCode).emit('build:block-removed', result.block);
+      else io.to(roomCode).emit('build:block-placed', result.block);
+      reply(acknowledge, { ok: true, undoCount: result.undoCount, action: result.action });
+    });
+
+    socket.on('player:move', (payload) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return;
+      const result = roomManager.updatePlayerPosition(roomCode, socket.id, payload);
+      if (result?.ok && !result.skipped) socket.to(roomCode).volatile.emit('player:move', result.player);
     });
 
     socket.on('disconnect', () => {
       const oldCode = socket.data.roomCode;
       if (!oldCode) return;
       socket.data.roomCode = null;
-      const departure = roomManager.removePlayer(socket.id);
-      if (departure && !departure.deleted) {
-        emitRemovedBlocks(oldCode, departure.removedBlocks);
-        emitRoomState(oldCode);
-        emitBuildPlots(oldCode);
-      }
+      roomManager.disconnectPlayer(socket.id);
+      emitRoomState(oldCode);
+      emitBuildPlots(oldCode);
     });
   });
 
   function emitRoomState(code) {
-    const state = roomManager.getPublicState(code);
-    if (state) io.to(code).emit('room:state', state);
+    for (const socketId of roomManager.getRoomPlayerIds(code)) {
+      const state = roomManager.getPublicState(code, socketId);
+      if (state) io.to(socketId).emit('room:state', state);
+    }
   }
 
   function emitBuildPlots(code) {
-    const plots = roomManager.getPublicPlots(code);
-    if (plots.length) io.to(code).emit('build:plots', plots);
+    for (const socketId of roomManager.getRoomPlayerIds(code)) {
+      const plots = roomManager.getPublicPlots(code, socketId);
+      if (plots.length) io.to(socketId).emit('build:plots', plots);
+    }
   }
 
   function emitRemovedBlocks(code, blocks) {

@@ -31,6 +31,7 @@
     reviewPanelWorld: document.querySelector('#review-panel-world'),
     resultsPanel: document.querySelector('#results-panel'),
     resultsPodium: document.querySelector('#results-podium'),
+    resultsRanking: document.querySelector('#results-ranking'),
     resultsNextRoundHint: document.querySelector('#results-next-round-hint'),
     nextRoundButton: document.querySelector('#next-round-button'),
   };
@@ -49,7 +50,12 @@
     myReviewVotes: new Set(),
     reviewVoteBusy: false,
     startingNextRound: false,
+    resumeInProgress: false,
+    lastResumeAttemptSocketId: null,
+    resumeToken: null,
   };
+
+  const ROOM_SESSION_KEY = 'voxel-build-battle-room-session';
 
   function setConnection(status, message) {
     elements.connectionPill.classList.toggle('connected', status === 'connected');
@@ -113,7 +119,7 @@
       state.playerName = getPlayerName();
       setBusy(true);
       const response = await send('room:create', { name: state.playerName });
-      enterLobby(response.room);
+      enterLobby(response.room, response.resumeToken);
     } catch (error) {
       setFeedback(elements.homeFeedback, error.message);
     } finally {
@@ -130,7 +136,7 @@
       if (code.length !== 6) throw new Error('Digite o código de 6 caracteres da sala.');
       setBusy(true);
       const response = await send('room:join', { code, name: state.playerName });
-      enterLobby(response.room);
+      enterLobby(response.room, response.resumeToken);
     } catch (error) {
       setFeedback(elements.homeFeedback, error.message);
     } finally {
@@ -138,8 +144,11 @@
     }
   }
 
-  function enterLobby(room) {
+  function enterLobby(room, resumeToken = null) {
     state.currentRoom = room;
+    state.playerName = room.players?.find((player) => player.id === state.socket?.id)?.name || state.playerName;
+    if (resumeToken) state.resumeToken = resumeToken;
+    persistRoomSession(room, state.resumeToken);
     elements.homeView.classList.add('hidden');
     elements.lobbyView.classList.remove('hidden');
     setFeedback(elements.lobbyFeedback, '');
@@ -178,9 +187,14 @@
 
       const role = document.createElement('span');
       role.className = player.isHost ? 'player-role player-host' : 'player-role';
-      role.textContent = room.game?.phase === 'reviewing'
-        ? (player.isHost ? '★ Anfitrião · Participante' : '● Participante')
-        : `${player.isHost ? '★ Anfitrião' : '● Conectado'} · ${player.plotLabel || 'Terreno'}`;
+      if (player.connected === false) {
+        role.classList.add('player-offline');
+        role.textContent = '◌ Desconectado · aguardando retorno';
+      } else {
+        role.textContent = room.game?.phase === 'reviewing'
+          ? (player.isHost ? '★ Anfitrião · Participante' : '● Participante')
+          : `${player.isHost ? '★ Anfitrião' : '● Conectado'} · ${player.plotLabel || 'Terreno'}`;
+      }
 
       info.append(name, role);
       card.append(avatar, info);
@@ -188,6 +202,7 @@
     });
 
     renderThemePanel(room);
+    window.dispatchEvent(new CustomEvent('voxel:players-state', { detail: room.players || [] }));
   }
 
   function formatClock(milliseconds) {
@@ -234,7 +249,7 @@
       elements.themeVoteStatus.textContent = review
         ? `Construção ${review.index} de ${review.total} · votos recebidos ${review.votedCount}/${review.requiredVotes}.`
         : 'Apresentando as construções.';
-      elements.themeActionHint.textContent = 'Visite a construção destacada no mundo 3D e dê sua nota de 1 a 5. O autor permanece anônimo durante a avaliação.';
+      elements.themeActionHint.textContent = 'Avalie cada construção com uma das sete categorias clássicas, de Super Poop a Legendary. O autor permanece anônimo.';
     } else if (game.phase === 'results') {
       elements.themePhasePill.textContent = 'RESULTADO';
       elements.themeVoteStatus.textContent = 'A votação terminou. O pódio da rodada está pronto.';
@@ -354,9 +369,13 @@
     if (!review) return;
 
     const currentPlayer = room.players.find((player) => player.id === state.socket?.id);
-    const isRoundParticipant = Boolean(currentPlayer && review.participantPlotIds?.includes(currentPlayer.plotId));
-    const isOwnBuild = currentPlayer?.plotId === review.plotId;
-    const alreadyVoted = state.myReviewVotes.has(review.plotId);
+    const isRoundParticipant = typeof review.isParticipant === 'boolean'
+      ? review.isParticipant
+      : Boolean(currentPlayer && review.participantPlotIds?.includes(currentPlayer.plotId));
+    const isOwnBuild = typeof review.isOwnBuild === 'boolean'
+      ? review.isOwnBuild
+      : currentPlayer?.plotId === review.plotId;
+    const alreadyVoted = Boolean(review.hasVoted) || state.myReviewVotes.has(review.plotId);
 
     const heading = document.createElement('div');
     heading.className = 'review-heading';
@@ -379,6 +398,19 @@
     timer.textContent = formatClock(review.endsAt - Date.now());
     status.append(timer);
 
+    const progressTrack = document.createElement('div');
+    progressTrack.className = 'review-progress-track';
+    progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', 'Tempo de avaliação restante');
+    progressTrack.setAttribute('aria-valuemin', '0');
+    progressTrack.setAttribute('aria-valuemax', '100');
+    const progressFill = document.createElement('span');
+    progressFill.className = 'review-progress-fill';
+    progressFill.dataset.reviewProgress = 'true';
+    progressFill.dataset.startedAt = String(review.startedAt || Date.now());
+    progressFill.dataset.endsAt = String(review.endsAt || Date.now());
+    progressTrack.append(progressFill);
+
     const message = document.createElement('p');
     message.className = 'review-message';
     const controls = document.createElement('div');
@@ -392,25 +424,38 @@
       message.textContent = 'Sua nota foi registrada. Aguarde os outros jogadores para avançar à próxima construção.';
     } else {
       message.textContent = 'Qual nota esta construção merece?';
-      const ratings = [
-        { score: 1, label: 'Terrível' },
-        { score: 2, label: 'Fraca' },
-        { score: 3, label: 'Legal' },
-        { score: 4, label: 'Incrível' },
-        { score: 5, label: 'Lendária' },
+      const fallbackRatings = [
+        { value: 1, id: 'super-poop', label: 'Super Poop' },
+        { value: 2, id: 'poop', label: 'Poop' },
+        { value: 4, id: 'meh', label: 'Meh' },
+        { value: 7, id: 'ok', label: 'OK' },
+        { value: 10, id: 'good', label: 'Good' },
+        { value: 14, id: 'epic', label: 'Epic' },
+        { value: 18, id: 'legendary', label: 'Legendary' },
       ];
-      ratings.forEach(({ score, label }) => {
+      const ratings = Array.isArray(game.voteLevels) && game.voteLevels.length === 7
+        ? game.voteLevels
+        : fallbackRatings;
+      const ratingEmojis = {
+        'super-poop': '💩', poop: '💩', meh: '😐', ok: '👌', good: '👍', epic: '🔥', legendary: '⭐',
+      };
+      ratings.forEach(({ value: score, id, label }) => {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'review-rating-button';
+        button.className = `review-rating-button rating-${id}`;
         button.disabled = state.reviewVoteBusy || !isRoundParticipant || isOwnBuild || alreadyVoted;
-        button.innerHTML = `<strong>${'★'.repeat(score)}</strong><span>${score} · ${label}</span>`;
+        button.setAttribute('aria-label', `Votar ${label}, ${score} pontos`);
+        const value = document.createElement('strong');
+        value.textContent = ratingEmojis[id] || '★';
+        const caption = document.createElement('span');
+        caption.textContent = `${label} · ${score} pts`;
+        button.append(value, caption);
         button.addEventListener('click', () => castBuildVote(score));
         controls.append(button);
       });
     }
 
-    container.append(heading, status, message, controls);
+    container.append(heading, status, progressTrack, message, controls);
     container.classList.toggle('review-panel-in-world', isWorldPanel);
   }
 
@@ -442,6 +487,7 @@
     const game = room?.game;
     if (game?.phase !== 'results') return;
     elements.resultsPodium.replaceChildren();
+    elements.resultsRanking?.replaceChildren();
     const medals = ['🥇', '🥈', '🥉'];
     const labels = ['1º LUGAR', '2º LUGAR', '3º LUGAR'];
     (game.results || []).slice(0, 3).forEach((result, index) => {
@@ -458,11 +504,31 @@
       name.textContent = result.playerName;
       const score = document.createElement('span');
       score.className = 'podium-score';
-      score.textContent = `${Number(result.averageScore).toFixed(2)} / 5`;
+      score.textContent = `${Number(result.averageScore).toFixed(2)} / 18 pts`;
       const votes = document.createElement('small');
-      votes.textContent = `${result.votesReceived} avaliação(ões) · ${result.totalScore} pontos`;
+      votes.textContent = result.submittedBuild === false
+        ? 'Não apresentou construção'
+        : `${result.votesReceived} avaliação(ões) · ${result.totalScore} pontos`;
       card.append(medal, place, name, score, votes);
       elements.resultsPodium.append(card);
+    });
+
+    (game.results || []).forEach((result) => {
+      const row = document.createElement('div');
+      row.className = 'ranking-row';
+      const rank = document.createElement('strong');
+      rank.className = 'ranking-position';
+      rank.textContent = `${result.rank}º`;
+      const player = document.createElement('span');
+      player.className = 'ranking-player';
+      player.textContent = result.playerName;
+      const status = document.createElement('small');
+      status.textContent = result.submittedBuild === false ? 'Sem construção' : `${result.votesReceived} votos recebidos`;
+      const points = document.createElement('strong');
+      points.className = 'ranking-points';
+      points.textContent = `${Number(result.averageScore).toFixed(2)} / 18`;
+      row.append(rank, player, status, points);
+      elements.resultsRanking?.append(row);
     });
 
     const isHost = room.hostId === state.socket?.id;
@@ -515,6 +581,7 @@
     elements.leaveRoomButton.disabled = true;
     try {
       await send('room:leave');
+      clearRoomSession();
       state.currentRoom = null;
       elements.lobbyView.classList.add('hidden');
       elements.homeView.classList.remove('hidden');
@@ -549,6 +616,66 @@
     return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   }
 
+  function persistRoomSession(room, resumeToken) {
+    if (!room?.code || !resumeToken) return;
+    try {
+      sessionStorage.setItem(ROOM_SESSION_KEY, JSON.stringify({
+        code: room.code,
+        resumeToken,
+        playerName: state.playerName,
+      }));
+    } catch { /* O jogo continua utilizável caso o armazenamento da aba esteja bloqueado. */ }
+  }
+
+  function readRoomSession() {
+    try {
+      const raw = sessionStorage.getItem(ROOM_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.code !== 'string' || typeof parsed?.resumeToken !== 'string') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearRoomSession() {
+    state.resumeToken = null;
+    try { sessionStorage.removeItem(ROOM_SESSION_KEY); } catch { /* opcional */ }
+  }
+
+  function restoreRoomSession(socketId) {
+    const saved = readRoomSession();
+    if (!saved || state.resumeInProgress || state.lastResumeAttemptSocketId === socketId) return;
+    state.resumeInProgress = true;
+    state.lastResumeAttemptSocketId = socketId;
+    state.socket.timeout(8000).emit('room:resume', {
+      code: saved.code,
+      resumeToken: saved.resumeToken,
+    }, (timeoutError, response) => {
+      state.resumeInProgress = false;
+      if (state.socket?.id !== socketId) return;
+      if (timeoutError || !response?.ok || !response.room) {
+        clearRoomSession();
+        if (!state.currentRoom) {
+          setFeedback(elements.homeFeedback,
+            response?.error || 'Não foi possível restaurar a sala. Entre novamente pelo código.');
+        }
+        return;
+      }
+
+      state.resumeToken = response.resumeToken || saved.resumeToken;
+      state.playerName = saved.playerName || state.playerName;
+      if (!state.currentRoom) enterLobby(response.room, state.resumeToken);
+      else {
+        state.currentRoom = response.room;
+        persistRoomSession(response.room, state.resumeToken);
+        renderRoom(response.room);
+      }
+      showToast('Conexão restaurada. Seu terreno e suas construções foram preservados.');
+    });
+  }
+
   function connect() {
     if (typeof window.io !== 'function') {
       setConnection('disconnected', 'Biblioteca de conexão indisponível');
@@ -558,11 +685,14 @@
 
     state.socket = window.io({ transports: ['websocket', 'polling'] });
 
-    state.socket.on('connect', () => setConnection('connected', 'Servidor local conectado'));
+    state.socket.on('connect', () => {
+      setConnection('connected', 'Servidor local conectado');
+      restoreRoomSession(state.socket.id);
+    });
     state.socket.on('disconnect', () => {
       setConnection('disconnected', 'Conexão com o servidor perdida');
       if (state.currentRoom) {
-        setFeedback(elements.lobbyFeedback, 'A conexão foi perdida. Volte ao início e entre novamente na sala.');
+        setFeedback(elements.lobbyFeedback, 'Conexão perdida. Tentando restaurar sua presença na sala…', 'success');
       }
     });
     state.socket.on('connect_error', () => setConnection('disconnected', 'Servidor local indisponível'));
@@ -603,6 +733,14 @@
       document.querySelectorAll('[data-review-timer]').forEach((node) => {
         const endsAt = state.currentRoom.game.review?.endsAt;
         node.textContent = endsAt ? formatClock(endsAt - Date.now()) : '00:00';
+      });
+      document.querySelectorAll('[data-review-progress]').forEach((node) => {
+        const startedAt = Number(node.dataset.startedAt) || Date.now();
+        const endsAt = Number(node.dataset.endsAt) || Date.now();
+        const duration = Math.max(1, endsAt - startedAt);
+        const progress = Math.max(0, Math.min(100, ((Date.now() - startedAt) / duration) * 100));
+        node.style.width = `${progress}%`;
+        node.parentElement?.setAttribute('aria-valuenow', String(Math.round(progress)));
       });
     }
   }, 250);

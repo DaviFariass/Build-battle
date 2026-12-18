@@ -1,168 +1,229 @@
-# 🧱 Voxel Build Battle (Browser Edition)
+# 🧱 Voxel Build Battle
 
-Um jogo de construção e competição em 3D, inspirado em minigames de Build Battle, executado localmente e acessado pelo navegador. Os jogadores entram em salas, escolhem um tema, constroem com blocos e votam nas criações dos participantes.
+Jogo local de construção competitiva em blocos 3D, inspirado no formato Build Battle do Minecraft. O projeto roda no próprio computador e é acessado pelo navegador.
 
-![Status do Projeto](https://img.shields.io/badge/Status-Em%20desenvolvimento-yellow)
-![Licença](https://img.shields.io/badge/Licença-MIT-blue)
+![Status](https://img.shields.io/badge/Status-Em%20desenvolvimento-yellow)
 ![Execução](https://img.shields.io/badge/Execução-Local-blue)
+![Licença](https://img.shields.io/badge/Licença-MIT-blue)
 
-> **Escopo atual:** o jogo roda no computador que inicia o servidor. O multiplayer já foi testado entre duas abas/janelas do navegador no mesmo computador. Acesso por outros computadores da rede e partidas pela internet não fazem parte da versão atual.
+## Visão geral
 
----
+Os jogadores criam ou entram em salas por código, votam em um tema entre três opções, constroem em terrenos individuais e depois avaliam anonimamente as criações. O servidor local controla as fases da partida, as construções, os votos e os resultados.
 
-## 🎮 Sobre o Jogo
+**Escopo:** execução local pelo navegador, sem hospedagem, matchmaking pela internet, autenticação externa ou banco de dados remoto. O multiplayer atual foi pensado para sessões locais, por exemplo, em várias abas/janelas no mesmo computador.
 
-O **Voxel Build Battle** é um jogo multiplayer local de construção em blocos 3D. A proposta é reunir jogadores em uma sala, escolher um tema entre três opções, construir em terrenos individuais e votar nas construções dos adversários.
+## Estado atual
 
-### Ciclo planejado de uma partida
+| Recurso | Situação no código |
+|---|---|
+| Servidor local, lobby, salas por código e anfitrião | Implementado |
+| Multiplayer local entre janelas/abas | Testado manualmente pelo usuário nas etapas anteriores |
+| Mundo 3D voxel, câmera em primeira pessoa e WASD | Implementado; movimento alinhado à câmera |
+| Colocação/remoção sincronizada, colisão e modo voo | Implementado |
+| Oito terrenos individuais com proteção de propriedade | Implementado |
+| Fase A — arena 4 × 2, plots 27 × 27, hub central, altura 32 e limite 2.000 blocos por jogador | Integrada ao projeto |
+| Votação de tema com três opções, iniciada automaticamente no lobby | Implementado |
+| Cronômetro de 5 minutos e bloqueio de construção ao encerrar | Implementado |
+| B1 — escala de votação com sete categorias e pesos clássicos | Implementado no servidor e na interface |
+| B1 — avaliação anônima, temporizador/progresso, contador de construção e avanço automático | Implementado no código |
+| B1 — pódio e classificação completa | Implementado no código |
+| B2 — inventário com categorias e catálogo de 39 blocos | Implementado no código |
+| B2 — pré-visualização translúcida do bloco | Implementado no código |
+| B2 — desfazer últimas 30 ações por jogador | Implementado no servidor e na interface |
+| B2 — contador de blocos usados / limite de 2.000 | Implementado no HUD compacto |
+| HUD reduzido e hotbar visual no estilo Minecraft com 9 espaços | Integrado nesta atualização |
+| Inventário central com categorias e grade de slots estilo Minecraft | Integrado nesta atualização |
+| Painel de votação sobreposto ao mundo durante a apresentação | Integrado nesta atualização |
+| Aviso de resultados no mundo com atalho para abrir o pódio no lobby | Integrado nesta atualização |
+| Fase C2 — avatares voxel, animações e sincronização interpolada de movimento | Implementado no cliente e servidor |
+| Fase C2 — reconexão por 60 segundos, snapshot, preservação de terreno e transferência de anfitrião | Implementado e coberto por testes |
+| Fase C1 — blocos construídos agrupados em InstancedMesh por chunk 9×9×16 e tipo de bloco | Implementado no cliente; aguarda validação visual/performance no computador |
+| Fase C1 — frustum culling por chunk e colisão por consulta espacial local | Implementado no cliente; evita percorrer todos os blocos em cada atualização de movimento |
+| Fase D1 — cores sólidas independentes por terreno | Implementado e sincronizado |
+| Fase D2 — horário e clima independentes por terreno | Implementado e sincronizado |
+| Fase D3 — fundos de apresentação por terreno | Implementado neste pacote; aguardando validação visual
 
-1. **Lobby e salas:** jogadores criam uma sala local ou entram usando um código de convite.
-2. **Votação do tema:** o jogo apresenta três opções; cada participante vota em uma. O tema mais votado vence e, em caso de empate, a escolha é sorteada entre as opções empatadas.
-3. **Construção:** cada participante recebe um terreno individual e constrói dentro do tempo da rodada, usando uma hotbar de blocos.
-4. **Apresentação e votação:** as construções são exibidas sem revelar seus autores. Cada jogador avalia as construções dos demais, sem votar na própria.
-5. **Resultado e pódio:** as notas são contabilizadas e o jogo apresenta os vencedores.
+> B1 e B2 foram integradas nesta atualização e passaram nos testes automatizados. A validação visual e o teste manual ponta a ponta no navegador do usuário ainda precisam ser feitos.
 
-As etapas acima descrevem o funcionamento pretendido. Consulte a seção **Estado do desenvolvimento** para distinguir o que já foi testado do que ainda está planejado.
+## Arena — Fase A
 
----
+A Fase A define a arena ampliada:
 
-## ✅ Estado do desenvolvimento
+- **8 terrenos**, organizados em **4 colunas × 2 fileiras**.
+- Cada terreno mede **27 × 27 blocos**.
+- **Hub central de 36 × 36 blocos** entre as fileiras.
+- Caminhos de pedra ligam os terrenos ao hub.
+- Altura de construção de até **32 blocos** (coordenadas verticais de 0 a 31).
+- Limite de **2.000 blocos por jogador**.
+- O servidor valida terreno, coordenadas, altura, tipo e limite de blocos.
 
-| Funcionalidade | Estado | Observações |
-|---|---|---|
-| Servidor local e acesso pelo navegador | ✅ Testado | Aplicação acessível em `http://127.0.0.1:3000`. |
-| Criação de salas por código | ✅ Testado | Código de sala gerado pelo servidor. |
-| Entrada em sala por código | ✅ Testado | Entrada validada com uma segunda janela/aba. |
-| Lobby em tempo real | ✅ Testado | O primeiro navegador atualizou de 1/8 para 2/8 jogadores. |
-| Identificação do anfitrião | ✅ Testado | O criador aparece como anfitrião. |
-| Mundo 3D com Three.js | ✅ Testado | Cenário voxel renderizado no navegador. |
-| Movimento em primeira pessoa | ✅ Testado | Teclas W, A, S e D e câmera pelo mouse. A orientação do movimento foi corrigida e testada pelo usuário. |
-| Hotbar e construção com blocos | 🧪 Em teste | Atualização da Etapa 3 aplicada para testar seleção, colocação e remoção de blocos. Ainda não marcar como concluída até validar no navegador. |
-| Terrenos individuais e construções sincronizadas | ⬜ Planejado | Próxima etapa após validar a construção básica. |
-| Votação entre três temas | ⬜ Planejado | Ainda não implementada. |
-| Cronômetro sincronizado | ⬜ Planejado | Ainda não implementado. |
-| Apresentação e votação das construções | ⬜ Planejado | Ainda não implementadas. |
-| Pontuação e pódio | ⬜ Planejado | Ainda não implementados. |
-| Chat | ⬜ Planejado | Funcionalidade futura. |
+## Ciclo da partida
 
-### Testes já realizados
+1. **Lobby e votação de tema:** três temas aparecem automaticamente; cada participante vota uma vez. O tema mais votado vence e empates são resolvidos aleatoriamente.
+2. **Tema escolhido e contagem:** o tema vencedor é mostrado; uma contagem regressiva sincronizada prepara os jogadores.
+3. **Construção:** cinco minutos para construir no próprio terreno.
+4. **Encerramento:** o servidor bloqueia colocação, remoção e desfazer quando o tempo termina.
+5. **Apresentação:** cada construção não vazia é exibida individualmente, sem revelar o autor. O cliente recebe o indicador “Construção X de Y”, progresso e tempo da avaliação. A câmera faz uma transição suave entre os terrenos; a placa frontal é ocultada e o avaliador pode capturar o mouse para caminhar ao redor da obra dentro dos limites do terreno, sem colocar ou remover blocos.
+6. **Votação:** cada participante avalia as construções dos outros, sem votar na própria e sem repetir voto na mesma construção. Se todos votarem, a apresentação avança; caso contrário, o prazo da avaliação encerra e o servidor avança automaticamente.
+7. **Resultados:** os autores são revelados, as médias e totais são calculados e a classificação completa é apresentada junto ao pódio. O anfitrião pode iniciar uma nova rodada.
 
-- Os cinco testes automatizados do gerenciamento de salas passaram (`npm test`: 5 aprovados, 0 falhas).
-- Duas janelas do navegador entraram na mesma sala e visualizaram os dois jogadores no lobby.
-- O mundo 3D abriu no navegador e permitiu movimentação em primeira pessoa.
-- O cálculo da direção de movimento foi ajustado para acompanhar a orientação horizontal da câmera.
+### Escala de votação B1
 
-Os testes automatizados mencionados cobrem o gerenciamento de salas; eles não significam que todas as funcionalidades do jogo estejam concluídas.
+| Categoria | Pontos |
+|---|---:|
+| Super Poop | 1 |
+| Poop | 2 |
+| Meh | 4 |
+| OK | 7 |
+| Good | 10 |
+| Epic | 14 |
+| Legendary | 18 |
 
----
+A classificação usa a média das notas recebidas (máximo de 18), com total de pontos como critério seguinte de desempate e sorteio como último critério.
 
-## 🕹️ Controles atuais do mundo
+Terrenos sem blocos não entram na apresentação, mas seus donos continuam podendo avaliar as demais construções. Se ninguém construir, a partida segue direto para os resultados.
+
+## Inventário e construção B2
+
+O inventário contém **39 tipos de blocos** divididos em seis categorias:
+
+- Naturais
+- Madeira
+- Pedra
+- Construção
+- Decoração
+- Cores
+
+O jogador pode escolher um bloco no inventário e atribuí-lo ao espaço selecionado da hotbar. O alvo de colocação recebe uma pré-visualização translúcida com contorno. O HUD mostra a quantidade de blocos usados em relação ao limite individual. O servidor mantém um histórico de até 30 ações por jogador para desfazer colocações e remoções.
+
+### Controles
 
 | Ação | Controle |
 |---|---|
-| Avançar | `W` |
-| Recuar | `S` |
-| Deslocar à esquerda | `A` |
-| Deslocar à direita | `D` |
-| Olhar ao redor | Mouse |
-| Aumentar velocidade | `Shift` |
+| Caminhar | `W`, `A`, `S`, `D` |
+| Olhar | Mouse |
+| Correr | `Shift` |
+| Pular | `Espaço` |
+| Ativar/desativar voo | `F` |
+| Subir durante o voo | `Espaço` |
+| Descer durante o voo | `Ctrl` |
+| Colocar bloco | Clique esquerdo |
+| Remover bloco | Clique direito |
+| Selecionar espaço da hotbar | Teclas `1` a `9` |
+| Alternar espaço da hotbar | Roda do mouse |
+| Abrir/fechar inventário | `E` |
+| Desfazer última ação | `Ctrl + Z` ou botão “Desfazer” |
 | Liberar o cursor | `Esc` |
 
-Os controles de construção da Etapa 3 devem ser confirmados durante os testes da versão correspondente.
+O inventário também possui botão próprio para abrir e fechar. Ao abrir, o mouse é liberado para interação com a interface. A hotbar tem nove espaços e usa slots quadrados com destaque de seleção, inspirados na interface de inventário de jogos voxel. Durante a construção, o HUD mantém apenas o contador de blocos e o cronômetro; as instruções extensas foram removidas da tela. Na fase de avaliação, o painel de votação aparece sobre o próprio mundo 3D para evitar que fique fora da área visível.
 
----
-
-## 🛠️ Tecnologias
+## Tecnologias
 
 - **Frontend:** HTML, CSS e JavaScript.
-- **Renderização 3D:** Three.js.
-- **Servidor local:** Node.js e Express.
-- **Comunicação em tempo real:** Socket.IO.
+- **3D:** Three.js.
+- **Servidor:** Node.js e Express.
+- **Tempo real:** Socket.IO.
 - **Testes:** Node.js Test Runner (`node --test`).
 
-Não há dependência planejada de hospedagem em nuvem, banco de dados externo, autenticação externa ou APIs remotas para executar uma partida local.
-
----
-
-## 💻 Como executar localmente
+## Como executar no Windows
 
 ### Requisitos
 
-- Windows, macOS ou Linux.
-- Node.js e npm instalados ou disponibilizados por uma distribuição portátil.
-- Acesso à internet durante a instalação inicial das dependências (`npm install`). Depois que as dependências estiverem instaladas, o servidor e a partida local não precisam consultar serviços externos.
+- Node.js 20 ou superior.
+- npm.
+- Acesso à internet na instalação inicial das dependências.
 
-### Instalação
-
-1. Clone o repositório ou abra a pasta do projeto:
-
-   ```bash
-   git clone https://github.com/DaviFariass/Build-battle.git
-   cd Build-battle
-   ```
-
-2. Instale as dependências:
-
-   ```bash
-   npm install
-   ```
-
-3. Execute os testes:
-
-   ```bash
-   npm test
-   ```
-
-4. Inicie o servidor de desenvolvimento:
-
-   ```bash
-   npm run dev
-   ```
-
-5. Abra no navegador:
-
-   ```text
-   http://127.0.0.1:3000
-   ```
-
-Para encerrar o servidor, volte ao terminal e pressione `Ctrl + C`.
-
-### Observação para Windows com inspeção de certificados
-
-Em redes gerenciadas que apresentam o erro `SELF_SIGNED_CERT_IN_CHAIN` durante `npm install`, o Node.js pode ser configurado para usar os certificados confiáveis do Windows na sessão atual do PowerShell:
+Na pasta do projeto:
 
 ```powershell
-$env:NODE_USE_SYSTEM_CA = "1"
 npm install
+npm test
+npm run dev
 ```
 
-Essa configuração mantém a validação de certificados habilitada. Não use opções que desativem a verificação SSL/TLS.
+Abra no navegador:
 
----
+```text
+http://127.0.0.1:3000
+```
 
-## 🗺️ Próximas etapas
+Para encerrar o servidor, pressione `Ctrl + C` no terminal.
 
-1. **Concluir os testes da construção:** validar seleção de blocos, prévia de posicionamento, colocação e remoção.
-2. **Terrenos individuais:** criar uma parcela isolada para cada jogador.
-3. **Sincronização das construções:** transmitir ao servidor as alterações de blocos e atualizar os outros participantes.
-4. **Votação do tema:** apresentar três opções e contabilizar os votos.
-5. **Partida cronometrada:** controlar o início e o fim da construção de forma sincronizada.
-6. **Apresentação e votação:** visitar as construções e impedir voto na própria criação ou votos duplicados.
-7. **Resultado:** calcular as pontuações e exibir o pódio.
-8. **Polimento:** melhorar interface, desempenho, efeitos sonoros e experiência de jogo.
+Se estiver usando o Node.js portátil configurado em `%LOCALAPPDATA%`, restaure o PATH em uma nova janela do PowerShell:
 
----
+```powershell
+$nodeDir = "$env:LOCALAPPDATA\Programs\nodejs-portable\node-v26.15.0-win-x64"
+$env:Path = "$nodeDir;$env:Path"
+$env:NODE_USE_SYSTEM_CA = "1"
+```
 
-## 📌 Regras de desenvolvimento do projeto
+A configuração usa os certificados confiáveis do Windows e mantém a validação TLS habilitada.
 
-- O desenvolvimento e os testes devem ocorrer primeiro localmente.
-- Não fazer commit ou push sem autorização explícita do responsável pelo projeto.
-- Não substituir arquivos existentes sem verificar seu conteúdo e sua finalidade.
-- Implementar e testar uma etapa por vez, preservando as funcionalidades já validadas.
-- Não marcar uma funcionalidade como concluída antes de testá-la no navegador e, quando aplicável, em mais de uma janela.
+## Testes automatizados
 
----
+A suíte cobre salas, propriedade e limites dos terrenos da Fase A, ciclo de jogo, votação de tema, cronômetros, apresentação anônima, sete níveis de avaliação, pontuação, pódio, undo e catálogo de blocos.
 
-## 📄 Licença
+Execute:
 
-Este projeto utiliza a licença MIT. Consulte o arquivo [`LICENSE`](./LICENSE) para ver o texto completo.
+```powershell
+npm test
+```
+
+**Última execução da Fase D3: 137 testes aprovados, 0 falhas.** Isso valida as regras do servidor e a estrutura da interface; não substitui o teste visual no navegador.
+
+## Desempenho — Fase C1
+
+Os blocos colocados são mantidos como registros lógicos por célula e renderizados em lotes `THREE.InstancedMesh`, agrupados por terreno, chunk espacial de 9 × 9 × 16 células e tipo de bloco. Cada lote tem capacidade dinâmica que cresce geometricamente, preservando a seleção por raycasting via `instanceId`. Os chunks usam limites espaciais estáveis e `frustumCulled` para que o Three.js descarte lotes fora do campo de visão.
+
+A colisão do jogador consulta somente as células próximas ao corpo e à trajetória vertical, em vez de percorrer todos os blocos da sala. O contador do próprio jogador usa contagem incremental por proprietário. A geometria e os materiais continuam compartilhados.
+
+Esta etapa reduz a quantidade de objetos renderizáveis e o trabalho de colisão; não foi feita uma medição de FPS neste ambiente. A validação final deve comparar a fluidez no navegador com várias construções e verificar colocação, remoção, undo, raycasting e colisões.
+
+## Multiplayer robusto — Fase C2
+
+Durante as fases `build-countdown` e `building`, os outros participantes aparecem como avatares voxel com cabeça, corpo, braços, pernas e identificação acima do personagem. O cliente envia atualizações de posição e rotação; o servidor valida fase, conexão, coordenadas, altura, frequência e deslocamento permitido. Os movimentos recebidos são interpolados no cliente para evitar saltos visuais.
+
+Ao perder a conexão, o jogador fica marcado como desconectado por até 60 segundos. Nesse período, seu terreno, blocos, posição e histórico de desfazer permanecem reservados. O anfitrião é transferido para um participante conectado. Ao reconectar na mesma aba, o navegador usa um token temporário armazenado em `sessionStorage`; o servidor renova esse token, migra a identidade para o novo socket e envia um snapshot atualizado. A construção permanece preservada mesmo quando a janela de reconexão expira, até a limpeza no início da próxima rodada.
+
+A identidade e as posições dos jogadores continuam ocultas durante `reviewing`; o recurso de avatar não deve revelar o autor da construção avaliada. O token de reconexão nunca é incluído no estado público da sala.
+
+**Limite importante:** a sessão de reconexão é temporária (60 segundos) e depende da mesma aba do navegador. Não é persistência em disco; reiniciar o processo Node.js apaga salas, jogadores e construções, pois o jogo continua usando memória local.
+
+## Personalização do terreno — Fase D1
+
+Cada jogador pode escolher uma cor sólida para o piso do próprio terreno pelo botão de paleta no HUD do mundo 3D. A seleção contém Verde, Menta, Azul, Ciano, Amarelo, Laranja, Vermelho, Rosa, Roxo, Branco, Cinza e Grafite.
+
+O piso é renderizado como uma superfície lisa de cor uniforme. Não são aplicadas texturas, estampas ou simulações de materiais como madeira, grama, pedra ou areia. A escolha é sincronizada para todos os participantes da sala, mas somente o proprietário do terreno pode alterá-la. O servidor ignora qualquer `plotId` enviado pelo cliente e determina o terreno pela sessão/socket autenticado.
+
+A configuração permanece na memória da sala enquanto o proprietário estiver nela. Quando ele sai definitivamente ou o prazo de reconexão expira, o terreno volta à cor padrão. Alterações são permitidas antes e durante a construção, mas ficam bloqueadas na apresentação/avaliação e nos resultados.
+
+## Personalização ambiental — Fase D2
+
+Cada terreno pode ter horário e clima próprios, independentes dos demais. As opções de horário são Dia, Pôr do sol e Noite; as opções de clima são Limpo, Chuva e Neve. A chuva e a neve usam partículas limitadas às coordenadas do terreno. Pôr do sol e Noite usam uma camada translúcida de cor e iluminação local, sem alterar o céu ou o relógio global da arena.
+
+As configurações são validadas no servidor, associadas ao terreno da sessão autenticada e transmitidas para os demais clientes. Também fazem parte dos snapshots e permanecem durante a janela de reconexão. A personalização é permitida antes e durante a construção; fica bloqueada na apresentação/avaliação e nos resultados. Quando o jogador sai definitivamente ou expira o prazo de reconexão, o ambiente volta ao padrão (Dia e Limpo). A aparência ambiental é uma representação visual local; não simula um sistema físico completo de iluminação ou meteorologia.
+
+## Fundos de apresentação — Fase D3
+
+Cada jogador pode escolher um fundo decorativo para ser exibido apenas quando sua construção estiver em avaliação. As opções são Original, Montanhas, Floresta, Cidade e Estúdio. O fundo é associado ao terreno do jogador, sincronizado com a sala e restaurado em snapshots/reconexão. A escolha só pode ser alterada antes ou durante a construção; durante a avaliação e os resultados fica bloqueada.
+
+Na apresentação, a placa que ficava à frente da construção é ocultada. O avaliador pode clicar na área 3D para capturar o mouse, olhar ao redor e caminhar pelo entorno do terreno com WASD/Shift. O deslocamento fica limitado à área de inspeção daquele terreno; ferramentas de construção, hotbar, remoção e Undo permanecem bloqueados. O fundo decorativo é composto por geometria simples e não altera o piso, o clima ou o horário global da arena.
+
+## Próximas melhorias
+
+- **Fase D3 (implementada neste pacote):** fundo decorativo por terreno durante a avaliação, placa frontal oculta e inspeção livre limitada ao entorno da construção.
+- **Fase E:** ferramentas Pro — seleção de região, Fill, Copy, Paste, Cut e undo de área.
+- **Fase F:** polimento visual, sons, configurações, testes adicionais e documentação.
+
+## Regras de desenvolvimento
+
+- Desenvolver e testar localmente antes de publicar.
+- Não fazer commit ou push sem autorização do responsável pelo projeto.
+- Não substituir arquivos sem revisar sua finalidade.
+- O servidor valida fase, propriedade, coordenadas, altura, tipo e limite de blocos; o cliente não é autoridade para essas regras.
+- Não marcar funcionalidades como concluídas sem teste correspondente.
+- Preferir atualizações incrementais e manter backup dos arquivos substituídos.
+
+## Licença
+
+MIT. Consulte [`LICENSE`](./LICENSE).

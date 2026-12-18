@@ -94,7 +94,7 @@
       </section>
 
       <footer class="page-footer">
-        <span>VOXEL BATTLE <b>v0.8 · ETAPAS 7 E 8</b></span>
+        <span>VOXEL BATTLE <b>v0.9 · FASE A</b></span>
         <span>Feito para jogar localmente no seu navegador.</span>
       </footer>
     </section>
@@ -144,6 +144,7 @@
           <p class="results-subtitle">As avaliações foram contabilizadas. Confira os destaques da rodada!</p>
         </div>
         <div class="results-podium" id="results-podium"></div>
+        <div class="results-ranking" id="results-ranking" aria-label="Classificação completa"></div>
         <div class="results-actions">
           <p id="results-next-round-hint">Aguardando o anfitrião iniciar outra rodada.</p>
           <button class="button button-primary hidden" id="next-round-button" type="button">Nova rodada <span>→</span></button>
@@ -187,64 +188,85 @@
         <button class="back-button" id="exit-world-button" type="button"><span>←</span> Voltar ao lobby</button>
         <span class="local-tag"><span></span> MODO DE CONSTRUÇÃO</span>
       </div>
-      <div class="world-intro">
+      <div class="world-intro world-intro-compact">
         <div>
-          <p class="eyebrow">TERRENOS MULTIPLAYER</p>
+          <p class="eyebrow">ARENA MULTIPLAYER</p>
           <h1 id="world-title">Hora de <span class="text-gradient">construir.</span></h1>
-          <p class="hero-description">Cada jogador tem um terreno individual. Construa nele e acompanhe as criações dos outros participantes em tempo real.</p>
+          <p class="hero-description">Construa no seu terreno e transforme o tema da rodada em uma criação única.</p>
         </div>
-        <div class="world-status-card">
+        <div class="world-status-card hidden" aria-hidden="true">
           <span class="code-label">CONSTRUÇÃO</span>
-          <strong id="world-status">Seu terreno e as construções da sala estão sincronizados</strong>
+          <strong id="world-status">Arena sincronizada</strong>
         </div>
       </div>
       <div class="world-theme-banner hidden" id="world-theme-banner">
         <span>TEMA DA RODADA</span>
         <strong id="world-theme-name"></strong>
       </div>
-      <section class="review-panel review-panel-world hidden" id="review-panel-world" aria-live="polite"></section>
       <div class="world-frame" id="world-frame">
         <div class="world-canvas-host" id="world-canvas-host"></div>
-        <div class="world-scene-label"><span></span> MUNDO DE CONSTRUÇÃO</div>
-        <div class="world-build-hud">
-          <span>TERRENO <strong id="world-plot-name">Terreno</strong></span>
-          <span>SEUS BLOCOS <strong id="world-block-count">0/500</strong></span>
-          <span>SELECIONADO <strong id="selected-block-name">Grama</strong></span>
-          <span>MODO <strong id="world-movement-mode">A PÉ</strong></span>
-          <span>FASE <strong id="world-phase-label">AGUARDANDO</strong></span>
-          <span data-game-timer>TEMPO <strong id="world-time-left">--:--</strong></span>
+        <div class="world-scene-label hidden" aria-hidden="true"><span></span> MUNDO DE CONSTRUÇÃO</div>
+        <div class="world-build-hud" aria-label="Informações da rodada">
+          <span class="world-hud-blocks" title="Blocos usados no seu terreno">▦ <strong id="world-block-count">0/2.000</strong></span>
+          <span class="world-hud-timer" data-game-timer title="Tempo restante"> <strong id="world-time-left">--:--</strong></span>
         </div>
+        <div class="world-block-meter" role="progressbar" aria-label="Limite de blocos do seu terreno" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="world-block-count-fill"></span>
+        </div>
+        <div class="world-tool-actions" aria-label="Ferramentas">
+          <button id="inventory-toggle" type="button" aria-label="Abrir inventário" title="Inventário (E)" aria-expanded="false" aria-controls="block-inventory-panel">▦</button>
+          <button id="undo-build-button" type="button" aria-label="Desfazer última ação" title="Desfazer (Ctrl+Z)" disabled>↶<small data-undo-count>0</small></button>
+          <button id="plot-color-toggle" type="button" aria-label="Personalizar cor do terreno" title="Cor do terreno" aria-expanded="false" aria-controls="plot-color-panel">◉</button>
+          <button id="plot-environment-toggle" type="button" aria-label="Personalizar clima e horário" title="Clima e horário" aria-expanded="false" aria-controls="plot-environment-panel">☼</button>
+        </div>
+        <aside class="plot-color-panel hidden" id="plot-color-panel" aria-label="Cores do terreno">
+          <div class="inventory-panel-heading">
+            <div><span class="inventory-kicker">PERSONALIZAÇÃO</span><strong>Cor do terreno</strong><small>Escolha uma cor sólida para o piso do seu terreno.</small></div>
+            <button id="plot-color-close" type="button" aria-label="Fechar cores do terreno">×</button>
+          </div>
+          <div class="plot-color-options" id="plot-color-options" role="group" aria-label="Paleta de cores"></div>
+        </aside>
+        <aside class="plot-environment-panel hidden" id="plot-environment-panel" aria-label="Clima e horário do terreno">
+          <div class="inventory-panel-heading">
+            <div><span class="inventory-kicker">PERSONALIZAÇÃO</span><strong>Ambiente do terreno</strong><small>O clima e o horário afetam somente seu terreno.</small></div>
+            <button id="plot-environment-close" type="button" aria-label="Fechar ambiente">×</button>
+          </div>
+          <section class="environment-choice-group" aria-labelledby="plot-time-heading">
+            <strong id="plot-time-heading">Horário</strong>
+            <div id="plot-time-options" class="environment-choice-options" role="group" aria-label="Horário do terreno"></div>
+          </section>
+          <section class="environment-choice-group" aria-labelledby="plot-weather-heading">
+            <strong id="plot-weather-heading">Clima</strong>
+            <div id="plot-weather-options" class="environment-choice-options" role="group" aria-label="Clima do terreno"></div>
+          </section>
+          <section class="environment-choice-group" aria-labelledby="plot-backdrop-heading">
+            <strong id="plot-backdrop-heading">Fundo durante a avaliação</strong>
+            <div id="plot-backdrop-options" class="environment-choice-options" role="group" aria-label="Fundo da apresentação"></div>
+          </section>
+        </aside>
+        <aside class="block-inventory-panel hidden" id="block-inventory-panel" aria-label="Inventário de blocos">
+          <div class="inventory-panel-heading">
+            <div><span class="inventory-kicker">INVENTÁRIO</span><strong>Blocos</strong><small>Selecione um item para colocá-lo no espaço ativo da barra rápida.</small></div>
+            <button id="inventory-close" type="button" aria-label="Fechar inventário">×</button>
+          </div>
+          <div class="inventory-categories" id="inventory-categories" role="tablist" aria-label="Categorias de blocos"></div>
+          <div class="inventory-items" id="inventory-items"></div>
+        </aside>
         <div class="world-crosshair" aria-hidden="true"></div>
         <div class="world-start-hint" id="world-start-hint">
-          <span class="hint-kicker">SEU TERRENO ESTÁ PRONTO</span>
-          <strong>Clique para entrar no seu terreno</strong>
-          <span>WASD para andar · mouse para mirar · F alterna voo · Espaço pula/sobe · Ctrl desce durante o voo.</span>
+          <strong>Clique para jogar</strong>
+          <span>Pressione E para abrir o inventário.</span>
         </div>
-        <div class="world-build-feedback" id="build-feedback" aria-live="polite">Selecionado: Grama</div>
-        <div class="world-hotbar" id="world-hotbar" aria-label="Barra de seleção de blocos">
-          <button class="hotbar-slot is-selected" type="button" data-block-index="0" aria-label="Selecionar bloco de grama" aria-pressed="true"><kbd>1</kbd><span class="block-swatch swatch-grass"></span><span>Grama</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="1" aria-label="Selecionar bloco de terra" aria-pressed="false"><kbd>2</kbd><span class="block-swatch swatch-dirt"></span><span>Terra</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="2" aria-label="Selecionar bloco de pedra" aria-pressed="false"><kbd>3</kbd><span class="block-swatch swatch-stone"></span><span>Pedra</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="3" aria-label="Selecionar bloco de madeira" aria-pressed="false"><kbd>4</kbd><span class="block-swatch swatch-wood"></span><span>Madeira</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="4" aria-label="Selecionar tábuas" aria-pressed="false"><kbd>5</kbd><span class="block-swatch swatch-planks"></span><span>Tábuas</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="5" aria-label="Selecionar tijolos" aria-pressed="false"><kbd>6</kbd><span class="block-swatch swatch-brick"></span><span>Tijolos</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="6" aria-label="Selecionar areia" aria-pressed="false"><kbd>7</kbd><span class="block-swatch swatch-sand"></span><span>Areia</span></button>
-          <button class="hotbar-slot" type="button" data-block-index="7" aria-label="Selecionar vidro" aria-pressed="false"><kbd>8</kbd><span class="block-swatch swatch-glass"></span><span>Vidro</span></button>
-        </div>
-        <div class="world-control-strip">
-          <span><b>W A S D</b> Mover</span>
-          <span><b>MOUSE</b> Mirar</span>
-          <span><b>SHIFT</b> Correr</span>
-          <span><b>F</b> Voo</span>
-          <span><b>ESPAÇO</b> Pular / subir</span>
-          <span><b>CTRL</b> Descer no voo</span>
-          <span><b>ESQ.</b> Colocar</span>
-          <span><b>DIR.</b> Remover</span>
-          <span><b>1–8</b> Blocos</span>
-          <span><b>ESC</b> Cursor</span>
-        </div>
+        <div class="world-build-feedback" id="build-feedback" aria-live="polite">Grama selecionada.</div>
+        <div class="world-hotbar" id="world-hotbar" aria-label="Barra rápida de blocos"></div>
+        <section class="review-panel review-panel-world hidden" id="review-panel-world" aria-live="polite"></section>
+        <section class="world-results-overlay hidden" id="world-results-overlay" aria-live="polite">
+          <span class="results-overlay-kicker">RODADA CONCLUÍDA</span>
+          <strong>A votação terminou!</strong>
+          <span>O pódio e a classificação estão disponíveis no lobby.</span>
+          <button class="button button-primary" id="world-results-lobby-button" type="button">Ver pódio <span>→</span></button>
+        </section>
       </div>
-      <p class="world-footnote">Cada jogador recebe um terreno individual de 8 × 8 blocos. A construção é liberada automaticamente após a votação e a contagem regressiva. O cronômetro oficial de 5 minutos é controlado pelo servidor; quando chega a zero, colocar e remover blocos é bloqueado para todos.</p>
     </section>
   </main>
 

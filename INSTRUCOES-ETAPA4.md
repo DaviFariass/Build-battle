@@ -1,3 +1,5 @@
+> **Nota de atualização:** este documento registra a primeira versão da Etapa 4, que usava terrenos de 8 × 8, limite de 500 blocos e altura 12. Esses parâmetros foram substituídos pela **Fase A**. Consulte `INSTRUCOES-FASE-A.md` para os limites e o layout atuais (27 × 27, 2.000 blocos e altura 32).
+
 # Etapa 4 — Terrenos individuais e construções sincronizadas
 
 Esta é uma atualização incremental para o projeto Voxel Build Battle.
