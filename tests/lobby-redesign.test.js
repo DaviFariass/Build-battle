@@ -11,7 +11,7 @@ const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
 
 const requiredLobbyIds = [
-  'lobby-view', 'leave-room-button', 'room-code-value', 'copy-code-button',
+  'lobby-view', 'leave-room-button',
   'theme-phase-pill', 'theme-vote-status', 'theme-options',
   'theme-result', 'review-panel-lobby', 'results-panel', 'results-podium',
   'results-ranking', 'next-round-button', 'player-count', 'players-list',
@@ -46,10 +46,10 @@ test('lobby aproveita largura maior e oferece layout responsivo', () => {
   assert.match(css, /html:fullscreen body:has\(#lobby-view:not\(\.hidden\)\)/);
 });
 
-test('cards de tema, jogadores, código e painel de início recebem tratamento voxel', () => {
+test('cards de tema, jogadores e status de rede recebem tratamento voxel', () => {
   assert.match(css, /\.theme-option\s*\{/);
   assert.match(css, /\.players-panel, \.waiting-panel/);
-  assert.match(css, /\.room-code-card\s*\{/);
+  assert.match(css, /\.room-network-card\s*\{/);
   assert.match(css, /\.waiting-panel \.button-primary/);
   assert.match(css, /\.player-avatar\s*\{/);
 });

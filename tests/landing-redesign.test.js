@@ -15,7 +15,8 @@ test('tela inicial usa layout amplo com coluna visual e painel de partida', () =
   assert.match(html, /class="home-world-column"/);
   assert.match(html, /class="home-play-column"/);
   assert.match(html, /id="create-room-button"/);
-  assert.match(html, /id="join-room-form"/);
+  assert.match(html, /id="room-directory-list"/);
+  assert.match(html, /id="refresh-rooms-button"/);
 });
 
 test('paisagem voxel decorativa é local e não depende de imagens externas', () => {

@@ -85,35 +85,49 @@
           <span class="field-hint">De 2 a 16 caracteres.</span>
         </div>
 
-        <div class="room-actions">
+        <div class="room-actions room-actions-directory">
           <article class="action-card create-card">
             <div class="action-icon create-icon">＋</div>
             <div class="action-copy">
-              <h3>Criar sala</h3>
-              <p>Abra uma sala e convide seus amigos pelo código.</p>
+              <h3>Criar nova sala</h3>
+              <p>Abra uma partida. Ela aparecerá automaticamente na lista para os outros jogadores da rede.</p>
             </div>
             <button class="button button-primary" id="create-room-button" type="button">Criar sala <span>→</span></button>
           </article>
-
-          <div class="action-divider"><span>OU</span></div>
-
-          <article class="action-card join-card">
-            <div class="action-icon join-icon">⌁</div>
-            <div class="action-copy">
-              <h3>Entrar em uma sala</h3>
-              <p>Já tem um código? Digite aqui para participar.</p>
-            </div>
-            <form class="join-form" id="join-room-form">
-              <label class="sr-only" for="room-code-input">Código da sala</label>
-              <input id="room-code-input" name="room-code" type="text" maxlength="6" autocomplete="off" placeholder="CÓDIGO" spellcheck="false" />
-              <button class="button button-secondary" id="join-room-button" type="submit">Entrar <span>→</span></button>
-            </form>
-          </article>
         </div>
+
+        <section class="room-directory-panel" aria-labelledby="room-directory-title">
+          <div class="room-directory-heading">
+            <div>
+              <p class="eyebrow">ENCONTRE SUA PARTIDA</p>
+              <h3 id="room-directory-title">Salas na rede</h3>
+              <p>As salas deste servidor aparecem aqui automaticamente.</p>
+            </div>
+            <div class="room-directory-tools">
+              <span class="room-directory-count" id="room-directory-count" aria-live="polite">Buscando...</span>
+              <button class="room-refresh-button" id="refresh-rooms-button" type="button" title="Atualizar lista" aria-label="Atualizar lista de salas">↻</button>
+            </div>
+          </div>
+          <div class="room-directory-list" id="room-directory-list" role="list" aria-live="polite">
+            <p class="room-directory-empty">Conectando ao servidor para buscar salas...</p>
+          </div>
+        </section>
         <p class="feedback-message" id="home-feedback" role="status" aria-live="polite"></p>
       </section>
         </div>
       </div>
+
+      <section class="lan-access-panel" aria-labelledby="lan-access-home-title">
+        <div class="lan-access-copy">
+          <p class="eyebrow">JOGUE COM OUTROS DISPOSITIVOS</p>
+          <h2 id="lan-access-home-title">Acesso pela rede local</h2>
+          <p>Conecte os dispositivos à mesma rede Wi-Fi. Abra um dos endereços abaixo; as salas deste servidor aparecerão automaticamente na lista inicial.</p>
+        </div>
+        <div class="lan-access-details">
+          <div class="lan-address-list" data-lan-address-list aria-live="polite"><span>Buscando endereços da rede...</span></div>
+          <button class="copy-button lan-copy-button" type="button" data-lan-copy disabled>▢ Copiar endereço</button>
+        </div>
+      </section>
 
       <footer class="page-footer">
         <span>VOXEL BATTLE <b>EDIÇÃO LOCAL</b></span>
@@ -126,6 +140,18 @@
         <button class="back-button" id="leave-room-button" type="button"><span>←</span> Sair da sala</button>
         <span class="local-tag"><span></span> SALA LOCAL</span>
       </div>
+
+      <section class="lan-access-panel lan-access-panel-lobby" aria-labelledby="lan-access-lobby-title">
+        <div class="lan-access-copy">
+          <p class="eyebrow">CONVIDE SEUS AMIGOS</p>
+          <h2 id="lan-access-lobby-title">Entre pela mesma rede</h2>
+          <p>Envie um endereço abaixo. Ao abrir o jogo, seus amigos encontrarão esta sala automaticamente na lista.</p>
+        </div>
+        <div class="lan-access-details">
+          <div class="lan-address-list" data-lan-address-list aria-live="polite"><span>Buscando endereços da rede...</span></div>
+          <button class="copy-button lan-copy-button" type="button" data-lan-copy disabled>▢ Copiar endereço</button>
+        </div>
+      </section>
 
       <div class="lobby-hero">
       <div class="lobby-hero-art" aria-hidden="true">
@@ -144,10 +170,10 @@
           <h1 id="lobby-title">Lobby da <span class="text-gradient">batalha.</span></h1>
           <p class="hero-description">Chame seus amigos e preparem as ideias. Cada participante tem um terreno próprio. As construções aparecem em tempo real para todos os jogadores da sala.</p>
         </div>
-        <div class="room-code-card">
-          <span class="code-label">CÓDIGO DA SALA</span>
-          <div class="code-value" id="room-code-value">------</div>
-          <button class="copy-button" id="copy-code-button" type="button">▢ Copiar código</button>
+        <div class="room-network-card">
+          <span class="code-label">STATUS DA SALA</span>
+          <strong>Visível na lista da rede</strong>
+          <span>Os jogadores conectados a este servidor podem encontrá-la na tela inicial.</span>
         </div>
       </div>
 
@@ -213,6 +239,22 @@
 
 
 
+      <section class="room-chat-panel room-chat-lobby" id="chat-panel-lobby" data-chat-panel aria-labelledby="chat-title-lobby">
+        <header class="room-chat-heading">
+          <div><p class="eyebrow">CONVERSA DA PARTIDA</p><h2 id="chat-title-lobby">Chat da sala</h2></div>
+          <span class="room-chat-live"><i></i> AO VIVO</span>
+        </header>
+        <div class="room-chat-messages" data-chat-messages role="log" aria-live="polite" aria-relevant="additions text">
+          <p class="room-chat-empty">As mensagens enviadas aqui aparecem para todos os jogadores desta sala.</p>
+        </div>
+        <form class="room-chat-compose" data-chat-form>
+          <label class="sr-only" for="chat-input-lobby">Escreva uma mensagem para a sala</label>
+          <input id="chat-input-lobby" data-chat-input type="text" maxlength="220" autocomplete="off" placeholder="Escreva uma mensagem..." />
+          <button type="submit" data-chat-submit>Enviar <span>➤</span></button>
+        </form>
+        <p class="room-chat-footnote">Mensagens visíveis somente para quem está nesta sala. Limite de 220 caracteres.</p>
+      </section>
+
       <p class="feedback-message lobby-feedback" id="lobby-feedback" role="status" aria-live="polite"></p>
     </section>
 
@@ -269,7 +311,22 @@
           <button id="undo-build-button" type="button" aria-label="Desfazer última ação" title="Desfazer (Ctrl+Z)" disabled>↶<small data-undo-count>0</small></button>
           <button id="plot-color-toggle" type="button" aria-label="Personalizar cor do terreno" title="Cor do terreno" aria-expanded="false" aria-controls="plot-color-panel">◉</button>
           <button id="plot-environment-toggle" type="button" aria-label="Personalizar clima e horário" title="Clima e horário" aria-expanded="false" aria-controls="plot-environment-panel">☼</button>
+          <button id="world-chat-toggle" type="button" data-chat-toggle aria-label="Abrir chat da sala" title="Chat da sala" aria-expanded="false" aria-controls="chat-panel-world">▤ <span>Chat</span></button>
         </div>
+        <aside class="room-chat-panel room-chat-world hidden" id="chat-panel-world" data-chat-panel aria-labelledby="chat-title-world">
+          <header class="room-chat-heading">
+            <div><p class="eyebrow">CONVERSA DA PARTIDA</p><h2 id="chat-title-world">Chat da sala</h2></div>
+            <button class="room-chat-close" type="button" data-chat-close aria-label="Fechar chat">×</button>
+          </header>
+          <div class="room-chat-messages" data-chat-messages role="log" aria-live="polite" aria-relevant="additions text">
+            <p class="room-chat-empty">As mensagens dos jogadores aparecem aqui.</p>
+          </div>
+          <form class="room-chat-compose" data-chat-form>
+            <label class="sr-only" for="chat-input-world">Escreva uma mensagem para a sala</label>
+            <input id="chat-input-world" data-chat-input type="text" maxlength="220" autocomplete="off" placeholder="Escreva uma mensagem..." />
+            <button type="submit" data-chat-submit>Enviar <span>➤</span></button>
+          </form>
+        </aside>
         <aside class="plot-color-panel hidden" id="plot-color-panel" aria-label="Cores do terreno">
           <div class="inventory-panel-heading">
             <div><span class="inventory-kicker">PERSONALIZAÇÃO</span><strong>Cor do terreno</strong><small>Escolha uma cor sólida para o piso do seu terreno.</small></div>

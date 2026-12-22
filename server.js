@@ -5,8 +5,9 @@ const http = require('node:http');
 const express = require('express');
 const { Server } = require('socket.io');
 const { RoomManager, MAX_PLAYERS_PER_ROOM } = require('./src/server/room-manager');
+const { getLocalNetworkAddresses } = require('./src/server/network-addresses');
 
-const HOST = '127.0.0.1';
+const HOST = '0.0.0.0';
 const DEFAULT_PORT = 3000;
 
 function createBuildBattleServer() {
@@ -28,8 +29,26 @@ function createBuildBattleServer() {
     });
   });
 
+  app.get('/api/network', (_request, response) => {
+    const addressInfo = httpServer.address();
+    const port = typeof addressInfo === 'object' && addressInfo ? addressInfo.port : DEFAULT_PORT;
+    response.setHeader('Cache-Control', 'no-store');
+    response.json({
+      ok: true,
+      localOnly: true,
+      listeningHost: HOST,
+      port,
+      addresses: getLocalNetworkAddresses(port),
+    });
+  });
+
   io.on('connection', (socket) => {
     socket.emit('server:ready', { message: 'Conectado ao servidor local.' });
+    socket.emit('rooms:directory', roomManager.getPublicRoomDirectory());
+
+    socket.on('rooms:list', (_payload, acknowledge) => {
+      reply(acknowledge, { ok: true, rooms: roomManager.getPublicRoomDirectory() });
+    });
 
     socket.on('room:create', (payload, acknowledge) => {
       if (socket.data.roomCode) {
@@ -100,7 +119,20 @@ function createBuildBattleServer() {
         emitRemovedBlocks(oldCode, departure.removedBlocks);
         emitRoomState(oldCode);
         emitBuildPlots(oldCode);
+      } else {
+        emitRoomDirectory();
       }
+    });
+
+    socket.on('chat:send', (payload, acknowledge) => {
+      const roomCode = socket.data.roomCode;
+      if (!roomCode) return reply(acknowledge, { ok: false, error: 'Entre em uma sala antes de enviar mensagens.' });
+
+      const result = roomManager.sendChatMessage(roomCode, socket.id, payload?.text);
+      if (!result.ok) return reply(acknowledge, result);
+
+      io.to(roomCode).emit('chat:message', result.message);
+      reply(acknowledge, { ok: true, message: result.message });
     });
 
     socket.on('theme:start', (_payload, acknowledge) => {
@@ -242,6 +274,11 @@ function createBuildBattleServer() {
       const state = roomManager.getPublicState(code, socketId);
       if (state) io.to(socketId).emit('room:state', state);
     }
+    emitRoomDirectory();
+  }
+
+  function emitRoomDirectory() {
+    io.emit('rooms:directory', roomManager.getPublicRoomDirectory());
   }
 
   function emitBuildPlots(code) {
@@ -268,9 +305,16 @@ if (require.main === module) {
 
   httpServer.listen(port, HOST, () => {
     console.log('\n  Voxel Build Battle');
-    console.log(`  Jogo local: http://${HOST}:${port}`);
-    console.log(`  Verificação: http://${HOST}:${port}/api/health`);
-    console.log('  Acesso limitado a este computador (127.0.0.1).\n');
+    console.log(`  Neste computador: http://127.0.0.1:${port}`);
+    const addresses = getLocalNetworkAddresses(port);
+    if (addresses.length) {
+      console.log('  Acesso pela rede local:');
+      addresses.forEach(({ name, url }) => console.log(`    ${name}: ${url}`));
+    } else {
+      console.log('  Nenhum endereço IPv4 privado foi detectado.');
+    }
+    console.log(`  Verificação: http://127.0.0.1:${port}/api/health`);
+    console.log('  Para convidados: use um dos endereços da rede local e escolha uma sala na lista.\n');
   });
 
   httpServer.on('error', (error) => {
@@ -283,4 +327,11 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createBuildBattleServer, HOST, DEFAULT_PORT, MAX_PLAYERS_PER_ROOM };
+
+module.exports = {
+  createBuildBattleServer,
+  getLocalNetworkAddresses,
+  HOST,
+  DEFAULT_PORT,
+  MAX_PLAYERS_PER_ROOM,
+};

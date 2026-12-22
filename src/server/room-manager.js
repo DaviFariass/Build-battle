@@ -131,27 +131,42 @@ const PLOT_PRESENTATION_BACKDROP_BY_ID = new Map(PLOT_PRESENTATION_BACKDROPS.map
 const DEFAULT_PLOT_PRESENTATION_BACKDROP_ID = 'none';
 
 const THEMES_PER_VOTE = 3;
+const MAX_CHAT_MESSAGE_LENGTH = 220;
+const MAX_CHAT_HISTORY = 60;
+const CHAT_COOLDOWN_MS = 650;
+const CHAT_WINDOW_MS = 10_000;
+const CHAT_WINDOW_LIMIT = 8;
 const THEME_CATALOG = Object.freeze([
-  { id: 'treehouse', name: 'Casa na árvore', emoji: '🌳', description: 'Uma casa criativa entre os galhos.' },
-  { id: 'castle', name: 'Castelo', emoji: '🏰', description: 'Torres, muralhas e uma grande entrada.' },
-  { id: 'robot', name: 'Robô', emoji: '🤖', description: 'Um robô com personalidade e detalhes.' },
-  { id: 'spaceship', name: 'Nave espacial', emoji: '🚀', description: 'Uma nave pronta para explorar o espaço.' },
-  { id: 'dragon', name: 'Dragão', emoji: '🐉', description: 'Uma criatura fantástica feita de blocos.' },
-  { id: 'icecream', name: 'Sorveteria', emoji: '🍦', description: 'Uma loja colorida de sorvetes.' },
-  { id: 'aquarium', name: 'Aquário', emoji: '🐠', description: 'Um lugar cheio de vida marinha.' },
-  { id: 'lighthouse', name: 'Farol', emoji: '🗼', description: 'Uma torre para orientar embarcações.' },
-  { id: 'pirateship', name: 'Navio pirata', emoji: '🏴‍☠️', description: 'Um navio com velas e tesouros.' },
-  { id: 'rocket', name: 'Foguete', emoji: '🛰️', description: 'Um foguete pronto para decolar.' },
-  { id: 'bakery', name: 'Padaria', emoji: '🥐', description: 'Uma padaria aconchegante e convidativa.' },
-  { id: 'volcano', name: 'Vulcão', emoji: '🌋', description: 'Uma montanha com lava e fumaça.' },
-  { id: 'park', name: 'Parque', emoji: '🎡', description: 'Um parque divertido com atrações.' },
-  { id: 'haunted-house', name: 'Casa mal-assombrada', emoji: '👻', description: 'Uma construção assustadora e misteriosa.' },
-  { id: 'farm', name: 'Fazenda', emoji: '🚜', description: 'Uma fazenda com celeiro e animais.' },
-  { id: 'museum', name: 'Museu', emoji: '🏛️', description: 'Um museu com arquitetura marcante.' },
-  { id: 'bridge', name: 'Ponte', emoji: '🌉', description: 'Uma ponte que conecta dois lugares.' },
-  { id: 'campsite', name: 'Acampamento', emoji: '🏕️', description: 'Um acampamento em meio à natureza.' },
-  { id: 'restaurant', name: 'Restaurante', emoji: '🍽️', description: 'Um restaurante com fachada criativa.' },
-  { id: 'giant-flower', name: 'Flor gigante', emoji: '🌻', description: 'Uma flor enorme com cores vibrantes.' },
+  { id: 'cachorro-com-sono', name: 'Cachorro com sono', emoji: '🐶', description: 'Um cãozinho bocejando, deitado na caminha ou quase dormindo em pé.' },
+  { id: 'gato-derrubando-copo', name: 'Gato derrubando o copo da mesa', emoji: '🐱', description: 'Uma mesa, um copo na beirada e um gato prestes a aprontar.' },
+  { id: 'pizza-com-abacaxi', name: 'Pizza com abacaxi (a polêmica)', emoji: '🍕', description: 'Uma pizza gigante com fatias de abacaxi e uma placa de opinião.' },
+  { id: 'bolo-que-deu-errado', name: 'Bolo que deu errado', emoji: '🎂', description: 'Um bolo torto, cobertura escorrendo e uma cozinha caótica.' },
+  { id: 'banheiro-quimico-festival', name: 'Banheiro químico de festival', emoji: '🚻', description: 'Uma cabine de festival com fila, placa e detalhes engraçados.' },
+  { id: 'sogra-irritada', name: 'Sogra irritada', emoji: '😤', description: 'Uma personagem brava com braços cruzados e expressão exagerada.' },
+  { id: 'galinha-que-atravessou-a-rua', name: 'Galinha que atravessou a rua', emoji: '🐔', description: 'Uma galinha no meio da faixa de pedestres, com carros parados.' },
+  { id: 'pato-de-borracha-gigante', name: 'Pato de borracha gigante', emoji: '🦆', description: 'Um pato amarelo enorme com bico laranja e uma piscina pequena.' },
+  { id: 'foguete-de-papelao', name: 'Foguete feito de papelão', emoji: '📦', description: 'Um foguete improvisado com caixas, fita e uma janela redonda.' },
+  { id: 'quarto-desarrumado', name: 'Casa de quem nunca arruma o quarto', emoji: '🛏️', description: 'Uma cama bagunçada, roupas pelo chão e objetos espalhados.' },
+  { id: 'monstro-do-guarda-roupa', name: 'Monstro do guarda-roupa', emoji: '👹', description: 'Um armário aberto com olhos, dentes e braços de monstro.' },
+  { id: 'tiozao-do-churrasco', name: 'Tiozão do churrasco', emoji: '🥩', description: 'Um churrasqueiro de óculos e avental ao lado da churrasqueira.' },
+  { id: 'churrasqueira-pegou-fogo', name: 'Churrasqueira que pegou fogo', emoji: '🔥', description: 'Uma churrasqueira soltando labaredas, fumaça e comida voando.' },
+  { id: 'vaca-voando', name: 'Vaca voando', emoji: '🐄', description: 'Uma vaquinha no céu com nuvens e pequenas asas.' },
+  { id: 'mansao-do-vizinho', name: 'Mansão do vizinho que acabou de ganhar na loteria', emoji: '🏰', description: 'Uma mansão exagerada com piscina, portão e muitas colunas.' },
+  { id: 'carro-velho-nao-pega', name: 'Carro velho que nunca pega', emoji: '🚗', description: 'Um carrinho enferrujado com capô aberto e fumaça no motor.' },
+  { id: 'cobra-de-dez-metros', name: 'Cobra de 10 metros', emoji: '🐍', description: 'Uma cobra comprida enrolada em volta de algumas pedras.' },
+  { id: 'casa-assombrada-fantasma-preguicoso', name: 'Casa assombrada, mas o fantasma é preguiçoso', emoji: '👻', description: 'Uma casinha assustadora com um fantasma largado no sofá.' },
+  { id: 'peixe-quer-fugir', name: 'Peixe de aquário que quer fugir', emoji: '🐠', description: 'Um aquário com um peixe saltando em direção à liberdade.' },
+  { id: 'domingo-a-noite', name: 'Domingo à noite (a tristeza pré-segunda)', emoji: '🌙', description: 'Uma cama, um relógio tarde da noite e um calendário marcando segunda.' },
+  { id: 'cachorro-presidente', name: 'Se o seu cachorro fosse presidente', emoji: '🐕', description: 'Um cachorro de faixa presidencial em um pequeno palanque.' },
+  { id: 'cama-dono-invisivel', name: 'Cama gigante com dono invisível', emoji: '🛌', description: 'Uma cama enorme com travesseiro afundado e cobertor levantado.' },
+  { id: 'pizza-nave-espacial', name: 'Pizza que vira nave espacial', emoji: '🛸', description: 'Uma pizza redonda com motores, asas e luzes de nave.' },
+  { id: 'banana-superpoderes', name: 'Banana com superpoderes', emoji: '🍌', description: 'Uma banana heroica com capa, máscara e pose de voo.' },
+  { id: 'robo-faz-cafe', name: 'Robô que só sabe fazer café', emoji: '🤖', description: 'Um robô simples segurando uma xícara ao lado de uma cafeteira.' },
+  { id: 'dragao-com-medo-de-fogo', name: 'Dragão com medo de fogo', emoji: '🐉', description: 'Um dragão encolhido diante de uma pequena chama.' },
+  { id: 'camelo-de-skate', name: 'Camelo de skate', emoji: '🐫', description: 'Um camelo equilibrado em um skate com rodas bem visíveis.' },
+  { id: 'casa-duende-ressaca', name: 'Casa de duende que acordou de ressaca', emoji: '🍄', description: 'Uma casinha torta de duende com placas giradas e janela desalinhada.' },
+  { id: 'arvore-que-se-acha-torre', name: 'Árvore que se acha uma torre', emoji: '🌳', description: 'Uma árvore alta em formato de torre, com janelas entre os galhos.' },
+  { id: 'monstro-lago-ness-aquario', name: 'O monstro do Lago Ness no aquário', emoji: '🦕', description: 'Um aquário de vidro com um monstrinho de pescoço comprido.' },
 ]);
 
 // Oito terrenos de 27 × 27 em uma grade 4 × 2.
@@ -213,6 +228,8 @@ class RoomManager {
       createdAt: now,
       players: new Map(),
       blocks: new Map(),
+      chatMessages: [],
+      chatSequence: 0,
       buildHistory: new Map(),
       plotSettings: new Map(PLOT_DEFINITIONS.map((plot) => [
         plot.id,
@@ -266,6 +283,9 @@ class RoomManager {
       reconnectExpired: false,
       reconnectTimer: null,
       lastMovementAt: 0,
+      lastChatMessageAt: null,
+      chatWindowStartedAt: null,
+      chatWindowCount: 0,
       position: { ...getPlotSpawnPosition(PLOT_DEFINITIONS[0]), flightMode: false },
     });
     this.rooms.set(code, room);
@@ -312,6 +332,9 @@ class RoomManager {
       reconnectExpired: false,
       reconnectTimer: null,
       lastMovementAt: 0,
+      lastChatMessageAt: null,
+      chatWindowStartedAt: null,
+      chatWindowCount: 0,
       position: { ...getPlotSpawnPosition(plot), flightMode: false },
     });
     if (!room.hostId) room.hostId = socketId;
@@ -447,6 +470,45 @@ class RoomManager {
     return null;
   }
 
+  sendChatMessage(rawCode, socketId, rawText) {
+    const room = this.rooms.get(normalizeRoomCode(rawCode));
+    if (!room) return { ok: false, error: 'Sala não encontrada.' };
+
+    const player = room.players.get(socketId);
+    if (!player || !player.connected) return { ok: false, error: 'Você precisa estar conectado à sala para enviar mensagens.' };
+
+    const text = String(rawText ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!text) return { ok: false, error: 'Escreva uma mensagem antes de enviar.' };
+    if (Array.from(text).length > MAX_CHAT_MESSAGE_LENGTH) {
+      return { ok: false, error: `A mensagem pode ter no máximo ${MAX_CHAT_MESSAGE_LENGTH} caracteres.` };
+    }
+
+    const now = this.now();
+    if (Number.isFinite(player.lastChatMessageAt) && now - player.lastChatMessageAt < CHAT_COOLDOWN_MS) {
+      return { ok: false, error: 'Aguarde um instante antes de enviar outra mensagem.' };
+    }
+    if (!Number.isFinite(player.chatWindowStartedAt) || now - player.chatWindowStartedAt >= CHAT_WINDOW_MS || now < player.chatWindowStartedAt) {
+      player.chatWindowStartedAt = now;
+      player.chatWindowCount = 0;
+    }
+    if (player.chatWindowCount >= CHAT_WINDOW_LIMIT) {
+      return { ok: false, error: 'Você enviou muitas mensagens. Aguarde alguns segundos.' };
+    }
+
+    player.lastChatMessageAt = now;
+    player.chatWindowCount += 1;
+    const message = {
+      id: ++room.chatSequence,
+      playerId: socketId,
+      playerName: player.name,
+      text,
+      sentAt: now,
+    };
+    room.chatMessages.push(message);
+    if (room.chatMessages.length > MAX_CHAT_HISTORY) room.chatMessages.splice(0, room.chatMessages.length - MAX_CHAT_HISTORY);
+    return { ok: true, message: { ...message } };
+  }
+
   updatePlayerPosition(rawCode, socketId, rawPosition) {
     const room = this.rooms.get(normalizeRoomCode(rawCode));
     if (!room) return { ok: false, error: 'Sala não encontrada.' };
@@ -569,6 +631,7 @@ class RoomManager {
       playerCount: players.length,
       connectedPlayerCount: players.filter((player) => player.connected).length,
       maxPlayers: this.maxPlayers,
+      chatMessages: room.chatMessages.map((message) => ({ ...message })),
       game: this.getPublicGameState(room.code, viewerSocketId),
     };
   }
@@ -1270,6 +1333,44 @@ class RoomManager {
     return { ok: true, block: { x: block.x, y: block.y, z: block.z, ownerId: block.ownerId }, undoCount };
   }
 
+  getPublicRoomDirectory() {
+    const joinablePhases = new Set(['theme-voting', 'build-ended', 'results']);
+    const phaseLabels = {
+      'theme-voting': 'Votação de tema',
+      'theme-selected': 'Preparando partida',
+      'build-countdown': 'Contagem regressiva',
+      building: 'Construção em andamento',
+      'build-ended': 'Aguardando avaliação',
+      reviewing: 'Avaliação em andamento',
+      results: 'Resultados da rodada',
+    };
+
+    return [...this.rooms.values()]
+      .map((room) => {
+        const players = [...room.players.values()];
+        const connectedPlayers = players.filter((player) => player.connected);
+        const host = players.find((player) => player.id === room.hostId);
+        const isFull = players.length >= this.maxPlayers;
+        const joinable = !isFull && joinablePhases.has(room.game.phase);
+
+        return {
+          code: room.code,
+          hostName: host?.name ?? 'Anfitrião',
+          playerCount: players.length,
+          connectedPlayerCount: connectedPlayers.length,
+          maxPlayers: this.maxPlayers,
+          phase: room.game.phase,
+          phaseLabel: phaseLabels[room.game.phase] ?? 'Sala aberta',
+          themeName: room.game.selectedTheme?.name
+            ?? (room.game.phase === 'theme-voting' ? 'Escolhendo tema' : 'Tema não definido'),
+          joinable,
+          statusLabel: isFull ? 'Sala cheia' : (joinable ? 'Disponível' : 'Partida em andamento'),
+          createdAt: room.createdAt,
+        };
+      })
+      .sort((a, b) => Number(b.joinable) - Number(a.joinable) || b.createdAt - a.createdAt);
+  }
+
   countRooms() {
     return this.rooms.size;
   }
@@ -1379,6 +1480,8 @@ module.exports = {
   MAX_BLOCKS_PER_PLAYER,
   MAX_BUILD_HEIGHT,
   MAX_UNDO_HISTORY,
+  MAX_CHAT_MESSAGE_LENGTH,
+  MAX_CHAT_HISTORY,
   RECONNECT_GRACE_MS,
   PLAYER_MOVE_MIN_INTERVAL_MS,
   PLAYER_MAX_MOVEMENT_SPEED,
