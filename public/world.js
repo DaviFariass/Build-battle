@@ -131,9 +131,35 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     canvasHost.replaceChildren(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const skyColor = new THREE.Color(0x9bcbd5);
+    const skyColor = new THREE.Color(0xd6e8df);
     scene.background = skyColor;
-    scene.fog = new THREE.Fog(skyColor, 105, 190);
+    scene.fog = new THREE.Fog(0xc7dedb, 112, 205);
+
+    // Céu em gradiente low-poly: mantém uma aparência voxel leve sem depender
+    // de imagens externas ou de um skybox pesado.
+    const skyGeometry = new THREE.SphereGeometry(188, 36, 24);
+    const skyPositions = skyGeometry.attributes.position;
+    const skyVertexColors = new Float32Array(skyPositions.count * 3);
+    const skyHorizon = new THREE.Color(0xf1dfbd);
+    const skyMid = new THREE.Color(0xc6e4df);
+    const skyZenith = new THREE.Color(0x4e8db8);
+    const skyVertexColor = new THREE.Color();
+    for (let index = 0; index < skyPositions.count; index += 1) {
+      const elevation = THREE.MathUtils.clamp(skyPositions.getY(index) / 188, 0, 1);
+      if (elevation < 0.24) skyVertexColor.lerpColors(skyHorizon, skyMid, elevation / 0.24);
+      else skyVertexColor.lerpColors(skyMid, skyZenith, (elevation - 0.24) / 0.76);
+      skyVertexColor.toArray(skyVertexColors, index * 3);
+    }
+    skyGeometry.setAttribute('color', new THREE.BufferAttribute(skyVertexColors, 3));
+    const skyDome = new THREE.Mesh(skyGeometry, new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }));
+    skyDome.renderOrder = -10;
+    scene.add(skyDome);
+    const skySceneObjects = [skyDome];
 
     const camera = new THREE.PerspectiveCamera(73, 1, 0.1, 210);
     const ownPlotCenterX = (ownPlot.minX + ownPlot.maxX) / 2;
@@ -151,10 +177,12 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     );
     camera.rotation.order = 'YXZ';
 
-    const hemisphere = new THREE.HemisphereLight(0xe6f7ff, 0x6c8053, 2.05);
+    const hemisphere = new THREE.HemisphereLight(0xe9f6ff, 0x65794f, 1.85);
     scene.add(hemisphere);
+    const ambientFill = new THREE.AmbientLight(0xffffff, 0.22);
+    scene.add(ambientFill);
 
-    const sun = new THREE.DirectionalLight(0xfff1d5, 2.35);
+    const sun = new THREE.DirectionalLight(0xffedcf, 2.25);
     sun.position.set(-55, 82, 36);
     sun.castShadow = true;
     sun.shadow.mapSize.set(initialGraphicsProfile.shadowMapSize, initialGraphicsProfile.shadowMapSize);
@@ -185,7 +213,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       lampGlow: new THREE.MeshStandardMaterial({ color: 0xffe3a0, emissive: 0xe7a947, emissiveIntensity: 0.65, roughness: 0.38 }),
     };
     const cubeGeometry = new THREE.BoxGeometry(1, 1, 1);
-    const sceneObjects = [];
+    const sceneObjects = [...skySceneObjects];
     const plotVisualObjects = [];
     const plotWeatherSystems = [];
     const weatherParticleObjects = [];
@@ -652,6 +680,25 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     addCube(hubCenterX, 0.55, hubCenterZ, shared.hubWater, [5.2, 0.12, 5.2], false);
     addCube(hubCenterX, 1.25, hubCenterZ, shared.hubAccent, [1.2, 1.35, 1.2]);
     addCube(hubCenterX, 2.05, hubCenterZ, shared.lampGlow, [1.55, 0.28, 1.55], false);
+    const fountainRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.12, 6, 48),
+      new THREE.MeshStandardMaterial({ color: 0xd5bd83, metalness: 0.45, roughness: 0.38, emissive: 0x5a4824, emissiveIntensity: 0.12 }),
+    );
+    fountainRing.rotation.x = Math.PI / 2;
+    fountainRing.position.set(hubCenterX, 0.48, hubCenterZ);
+    fountainRing.castShadow = true;
+    scene.add(fountainRing);
+    sceneObjects.push(fountainRing);
+    const hubCrystals = [];
+    const crystalMaterial = new THREE.MeshStandardMaterial({ color: 0x9fe8dc, emissive: 0x3bbaaa, emissiveIntensity: 0.75, roughness: 0.28, metalness: 0.12 });
+    for (const [dx, dz] of [[-2.35, -2.35], [2.35, -2.35], [-2.35, 2.35], [2.35, 2.35]]) {
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), crystalMaterial);
+      crystal.position.set(hubCenterX + dx, 1.45, hubCenterZ + dz);
+      crystal.castShadow = true;
+      scene.add(crystal);
+      hubCrystals.push(crystal);
+      sceneObjects.push(crystal);
+    }
 
     // Luminárias baixas ao longo dos corredores principais.
     function addLamp(x, z) {
@@ -681,6 +728,49 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       [-14, -14, 0.72], [14, -14, 0.72],
       [-14, 14, 0.72], [14, 14, 0.72],
     ].forEach(([x, z, size]) => addTree(x, z, size));
+
+    // Canteiros voxel e bancos deixam a praça central mais acolhedora sem
+    // ocupar os terrenos de construção nem alterar as regras de colisão.
+    function addPlanter(x, z) {
+      addCube(x, 0.22, z, shared.hubAccent, [3.2, 0.42, 2.1]);
+      addCube(x, 0.43, z, shared.dirt, [2.85, 0.12, 1.75], false);
+      for (let index = 0; index < 5; index += 1) {
+        const offsetX = (index - 2) * 0.48;
+        addCube(x + offsetX, 0.78 + (index % 2) * 0.12, z + (index % 2 ? 0.18 : -0.16),
+          index % 2 ? shared.leavesLight : shared.leaves, [0.62, 0.72, 0.62], false);
+        if (index % 2 === 0) addCube(x + offsetX, 1.2, z - 0.16, shared.flowerYellow, [0.2, 0.2, 0.2], false);
+      }
+    }
+    function addBench(x, z, rotation = 0) {
+      const bench = new THREE.Group();
+      const seat = new THREE.Mesh(cubeGeometry, shared.hubAccent);
+      seat.position.set(0, 0.55, 0);
+      seat.scale.set(2.4, 0.18, 0.62);
+      seat.castShadow = true;
+      seat.receiveShadow = true;
+      bench.add(seat);
+      for (const side of [-0.82, 0.82]) {
+        const leg = new THREE.Mesh(cubeGeometry, shared.trunk);
+        leg.position.set(side, 0.27, 0);
+        leg.scale.set(0.2, 0.55, 0.48);
+        bench.add(leg);
+        const back = new THREE.Mesh(cubeGeometry, shared.trunk);
+        back.position.set(side, 0.9, -0.23);
+        back.scale.set(0.2, 0.85, 0.16);
+        bench.add(back);
+      }
+      bench.position.set(x, 0, z);
+      bench.rotation.y = rotation;
+      scene.add(bench);
+      sceneObjects.push(bench, seat);
+      bench.traverse((part) => {
+        if (part !== bench && part !== seat) sceneObjects.push(part);
+      });
+    }
+    addPlanter(-11.2, -3.5);
+    addPlanter(11.2, 3.5);
+    addBench(-9.5, 7.4, 0);
+    addBench(9.5, -7.4, Math.PI);
 
     // Flores discretas nos cantos livres da praça.
     [
@@ -712,6 +802,36 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     sunMesh.position.set(-54, 48, -66);
     scene.add(sunMesh);
     sceneObjects.push(sunMesh);
+    const sunHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(3.4, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffd98c, transparent: true, opacity: 0.16, depthWrite: false }),
+    );
+    sunHalo.position.copy(sunMesh.position);
+    scene.add(sunHalo);
+    sceneObjects.push(sunHalo);
+
+    // Silhuetas de montanhas baixas no horizonte dão profundidade à arena.
+    // Ficam fora dos limites dos terrenos e usam malha low-poly compartilhada.
+    const ridgeGeometry = new THREE.ConeGeometry(1, 1, 5, 1);
+    const ridgeColors = [0x78928c, 0x68847d, 0x8da39a, 0x5f7b78];
+    const ridgeMaterials = ridgeColors.map((color) => new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }));
+    const ridgePositions = [
+      ...[-70, -48, -24, 2, 28, 52, 74].map((x, index) => [x, -59 + (index % 2) * 3, 11 + (index % 3) * 3]),
+      ...[-70, -45, -18, 12, 39, 68].map((x, index) => [x, 58 - (index % 2) * 3, 12 + (index % 3) * 2]),
+      ...[-35, -8, 20, 45].flatMap((z, index) => [[-72, z, 13 + (index % 2) * 3], [72, z + 4, 12 + (index % 3) * 2]]),
+    ];
+    ridgePositions.forEach(([x, z, height], index) => {
+      const ridge = new THREE.Mesh(ridgeGeometry, ridgeMaterials[index % ridgeMaterials.length]);
+      const width = 8 + (index % 4) * 2.2;
+      ridge.scale.set(width, height, width * 0.82);
+      ridge.position.set(x, height / 2 - 1.1, z);
+      ridge.rotation.y = (index % 5) * 0.24;
+      ridge.castShadow = false;
+      ridge.receiveShadow = false;
+      scene.add(ridge);
+      sceneObjects.push(ridge);
+    });
+    ridgeMaterials.forEach((material) => sceneObjects.push({ material }));
 
     // Superfície de referência para o Raycaster. O servidor continua limitando
     // cada jogador ao próprio plot de 27 × 27.
@@ -904,6 +1024,123 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       }
     }
 
+    // Texturas pixel-art procedurais em 16×16. O mapa é em tons de cinza,
+    // então preserva a cor definida pelo catálogo e diferencia cada material.
+    function createVoxelBlockTexture(block) {
+      if (typeof document === 'undefined' || block.transparent) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      context.imageSmoothingEnabled = false;
+
+      let seed = 2166136261;
+      for (const character of block.id) seed = Math.imul(seed ^ character.charCodeAt(0), 16777619) >>> 0;
+      const random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      const tone = (value) => {
+        const safe = Math.max(0, Math.min(255, Math.round(value)));
+        return `rgb(${safe},${safe},${safe})`;
+      };
+      const pixel = (x, y, value, width = 1, height = 1) => {
+        context.fillStyle = tone(value);
+        context.fillRect(x, y, width, height);
+      };
+
+      context.fillStyle = '#d7d7d7';
+      context.fillRect(0, 0, 16, 16);
+      for (let y = 0; y < 16; y += 1) {
+        for (let x = 0; x < 16; x += 1) pixel(x, y, 207 + random() * 36);
+      }
+
+      if (['wood', 'birch-wood', 'dark-wood', 'stripped-wood'].includes(block.id)) {
+        for (let x = 1; x < 16; x += 4) {
+          pixel(x, 0, 153 + random() * 22, 1, 16);
+          pixel(x + 1, 0, 231 + random() * 15, 1, 16);
+        }
+        for (let index = 0; index < 5; index += 1) {
+          const x = Math.floor(random() * 14) + 1;
+          const y = Math.floor(random() * 14) + 1;
+          pixel(x, y, 145, 2, 1);
+          pixel(x + 1, y + 1, 226, 1, 2);
+        }
+        if (block.id === 'birch-wood') {
+          for (let index = 0; index < 8; index += 1) pixel(Math.floor(random() * 16), Math.floor(random() * 16), 120, 1, 2);
+        }
+      } else if (['planks', 'dark-planks'].includes(block.id)) {
+        for (let y = 0; y < 16; y += 4) {
+          pixel(0, y, 145, 16, 1);
+          pixel(0, y + 1, 232, 16, 1);
+          const seam = (Math.floor(y / 4) % 2) * 5 + 4;
+          pixel(seam, y + 1, 150, 1, 3);
+        }
+      } else if (['brick', 'stone-brick'].includes(block.id)) {
+        context.fillStyle = '#858585';
+        context.fillRect(0, 0, 16, 16);
+        for (let row = 0; row < 4; row += 1) {
+          const offset = row % 2 ? 4 : 0;
+          for (let x = -4; x < 16; x += 8) {
+            const px = x + offset;
+            pixel(px, row * 4 + 1, 221 + random() * 16, 7, 2);
+            pixel(px, row * 4 + 3, 174 + random() * 18, 7, 1);
+          }
+        }
+      } else if (block.id === 'cobblestone') {
+        context.fillStyle = '#777777';
+        context.fillRect(0, 0, 16, 16);
+        for (let row = 0; row < 4; row += 1) {
+          for (let column = 0; column < 4; column += 1) {
+            const x = column * 4 + (row % 2 ? 1 : 0);
+            const y = row * 4;
+            pixel(x, y, 190 + random() * 35, 3, 3);
+            pixel(x, y, 150 + random() * 20, 3, 1);
+          }
+        }
+      } else if (block.id === 'sand') {
+        for (let index = 0; index < 48; index += 1) pixel(Math.floor(random() * 16), Math.floor(random() * 16), 150 + random() * 70);
+      } else if (['grass', 'leaves', 'moss'].includes(block.id)) {
+        for (let index = 0; index < 58; index += 1) {
+          const shade = block.id === 'grass' ? 174 + random() * 72 : 145 + random() * 88;
+          pixel(Math.floor(random() * 16), Math.floor(random() * 16), shade, 1 + (random() > 0.82 ? 1 : 0), 1 + (random() > 0.86 ? 1 : 0));
+        }
+      } else if (['snow', 'white-concrete'].includes(block.id)) {
+        for (let index = 0; index < 22; index += 1) pixel(Math.floor(random() * 16), Math.floor(random() * 16), 175 + random() * 55, 1, 1);
+      } else if (block.id === 'bookshelf') {
+        for (let y = 0; y < 16; y += 5) {
+          pixel(0, y, 125, 16, 1);
+          for (let x = 1; x < 15; x += 3) pixel(x, y + 1, 165 + random() * 62, 2, 3);
+        }
+      } else if (block.id === 'hay-bale') {
+        for (let y = 2; y < 16; y += 4) pixel(0, y, 150, 16, 1);
+        for (let index = 0; index < 26; index += 1) pixel(Math.floor(random() * 16), Math.floor(random() * 16), 235, 1, 1);
+      } else if (block.id === 'roof-tile') {
+        for (let y = 0; y < 16; y += 4) {
+          pixel(0, y, 145, 16, 1);
+          for (let x = y % 8 ? 2 : 0; x < 16; x += 4) pixel(x, y + 1, 235, 3, 1);
+        }
+      } else if (block.id === 'glowstone') {
+        for (let index = 0; index < 18; index += 1) {
+          const x = Math.floor(random() * 16);
+          const y = Math.floor(random() * 16);
+          pixel(x, y, 245, 1 + (random() > 0.65 ? 1 : 0), 1 + (random() > 0.7 ? 1 : 0));
+        }
+      } else if (block.id === 'gold') {
+        for (let y = 1; y < 16; y += 5) pixel(0, y, 238, 16, 1);
+      }
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.anisotropy = 1;
+      texture.needsUpdate = true;
+      return texture;
+    }
+
     const blockTypes = [
       { id: 'grass', name: 'Grama', category: 'Naturais', color: '#75ad4e' },
       { id: 'dirt', name: 'Terra', category: 'Naturais', color: '#8a6040' },
@@ -946,10 +1183,13 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       { id: 'black-wool', name: 'Lã preta', category: 'Cores', color: '#30343a' },
     ].map((block) => {
       const hex = Number.parseInt(block.color.slice(1), 16);
+      const texture = createVoxelBlockTexture(block);
       return {
         ...block,
+        texture,
         material: new THREE.MeshStandardMaterial({
           color: hex,
+          map: texture || null,
           roughness: block.metalness ? 0.42 : 1,
           metalness: block.metalness || 0,
           transparent: Boolean(block.transparent),
@@ -2283,6 +2523,11 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       broadcastPlayerPosition(now);
       updateRemoteAvatars(delta);
       updatePlotWeather(delta, now / 1000);
+      hubCrystals.forEach((crystal, index) => {
+        crystal.rotation.y += delta * (0.7 + index * 0.08);
+        crystal.position.y = 1.45 + Math.sin(now / 850 + index * 1.4) * 0.12;
+      });
+      sunHalo.scale.setScalar(1 + Math.sin(now / 1700) * 0.045);
       updatePlacementPreview();
       if (!worldView.classList.contains('is-minimized')) renderer.render(scene, camera);
     }
@@ -2329,13 +2574,24 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         clearPlotVisuals();
         clearReviewBackdrop();
         for (const playerId of [...remoteAvatars.keys()]) removeRemoteAvatar(playerId);
+        const disposedMaterials = new Set();
         sceneObjects.forEach((object) => {
           object.geometry?.dispose?.();
-          if (Array.isArray(object.material)) object.material.forEach((material) => material.dispose());
-          else object.material?.dispose?.();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.filter(Boolean).forEach((material) => {
+            if (disposedMaterials.has(material)) return;
+            disposedMaterials.add(material);
+            material.map?.dispose?.();
+            material.dispose?.();
+          });
         });
-        Object.values(shared).forEach((material) => material.dispose());
-        blockTypes.forEach((block) => block.material.dispose());
+        Object.values(shared).forEach((material) => {
+          if (!disposedMaterials.has(material)) { disposedMaterials.add(material); material.map?.dispose?.(); material.dispose(); }
+        });
+        blockTypes.forEach((block) => {
+          block.texture?.dispose?.();
+          if (!disposedMaterials.has(block.material)) { disposedMaterials.add(block.material); block.material.dispose(); }
+        });
         clearAllSynchronizedBlocks();
         previewGeometry.dispose();
         previewMaterial.dispose();

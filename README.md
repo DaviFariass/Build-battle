@@ -277,6 +277,14 @@ Os elementos funcionais existentes foram preservados: sair da sala, localizar sa
 **Validação automatizada do redesign do lobby:** a suíte completa passou com 161 testes e 0 falhas nesta atualização. A aparência final, responsividade e comportamento multiplayer ainda devem ser conferidos no navegador local.
 
 
+## Polimento visual do mundo 3D
+
+O cenário usa um céu em gradiente low-poly, neblina suave, iluminação de preenchimento e silhuetas de montanhas no horizonte. A praça central recebeu canteiros, bancos, aro decorativo e cristais com animação leve. Esses elementos são apenas cenográficos: não alteram os limites, a propriedade dos terrenos nem a validação de construção do servidor.
+
+Os blocos construíveis usam texturas pixel-art procedurais de 16 × 16 geradas em tempo de execução no navegador, sem baixar imagens ou acessar serviços externos. Os padrões variam conforme o material (madeira, tábuas, pedra, tijolos, areia, folhas, estante, feno, telha, entre outros). O filtro Nearest preserva os pixels nítidos. O piso personalizável dos terrenos permanece liso e com cor sólida, sem texturas.
+
+As texturas e geometrias são descartadas ao fechar o mundo 3D. O custo visual permanece sujeito ao perfil gráfico escolhido nas configurações; recomenda-se validar a fluidez no computador anfitrião e nos clientes da rede local.
+
 ## Janela expansível do mundo 3D
 
 Ao abrir **Construir no mundo 3D**, a experiência ocupa toda a área visível do navegador e solicita tela cheia nativa quando o navegador permite. A barra superior oferece três ações: voltar ao lobby, transformar o jogo em janela flutuante ou minimizá-lo.
