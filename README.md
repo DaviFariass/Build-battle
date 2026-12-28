@@ -8,15 +8,15 @@ Jogo local de construção competitiva em blocos 3D, inspirado no formato Build 
 
 ## Visão geral
 
-Os jogadores criam ou entram em salas por código, votam em um tema entre três opções, constroem em terrenos individuais e depois avaliam anonimamente as criações. O servidor local controla as fases da partida, as construções, os votos e os resultados.
+Os jogadores criam salas ou escolhem uma partida na lista de salas do servidor local, votam em um tema entre três opções, constroem em terrenos individuais e depois avaliam anonimamente as criações. O servidor local controla as fases da partida, as construções, os votos e os resultados.
 
-**Escopo:** execução local pelo navegador, sem hospedagem, matchmaking pela internet, autenticação externa ou banco de dados remoto. O multiplayer atual foi pensado para sessões locais, por exemplo, em várias abas/janelas no mesmo computador.
+**Escopo:** execução pelo navegador em um computador anfitrião, com acesso por outros dispositivos da mesma rede local (LAN). Não há hospedagem, matchmaking pela internet, autenticação externa ou banco de dados remoto.
 
 ## Estado atual
 
 | Recurso | Situação no código |
 |---|---|
-| Servidor local, lobby, salas por código e anfitrião | Implementado |
+| Servidor local, lobby, diretório de salas e anfitrião | Implementado |
 | Multiplayer local entre janelas/abas | Testado manualmente pelo usuário nas etapas anteriores |
 | Mundo 3D voxel, câmera em primeira pessoa e WASD | Implementado; movimento alinhado à câmera |
 | Colocação/remoção sincronizada, colisão e modo voo | Implementado |
@@ -153,6 +153,17 @@ Abra no navegador:
 http://127.0.0.1:3000
 ```
 
+### Jogar com outros dispositivos na mesma rede (LAN)
+
+O servidor escuta na rede local e continua disponível neste computador em `http://127.0.0.1:3000`. Para convidar outros dispositivos:
+
+1. Inicie o jogo no computador que será o anfitrião com `npm run dev`.
+2. Na tela inicial ou no lobby, consulte **Acesso pela rede local** e compartilhe um dos endereços IPv4 exibidos.
+3. Conecte os outros dispositivos à mesma rede Wi-Fi/rede local e abra o endereço no navegador.
+4. O anfitrião cria a sala. Ela aparece automaticamente no diretório para os outros jogadores conectados ao mesmo servidor local.
+
+Se o Windows Firewall perguntar, permita o Node.js somente em redes privadas. Se a conexão continuar bloqueada, crie uma regra de entrada TCP para a porta `3000`, limitada ao perfil **Privado**. Não habilite acesso em redes públicas e não configure encaminhamento de porta no roteador. O jogo não precisa de hospedagem na internet; qualquer pessoa com acesso à mesma rede e ao endereço poderá tentar entrar.
+
 Para encerrar o servidor, pressione `Ctrl + C` no terminal.
 
 Se estiver usando o Node.js portátil configurado em `%LOCALAPPDATA%`, restaure o PATH em uma nova janela do PowerShell:
@@ -175,7 +186,7 @@ Execute:
 npm test
 ```
 
-**Última execução da Fase F: 153 testes aprovados, 0 falhas.** Isso valida regras, preferências, integrações e estrutura da interface; não substitui o teste visual e auditivo no navegador.
+**Verificação desta atualização LAN: 171 testes aprovados, 0 falhas.** Isso valida regras, preferências, integrações e estrutura da interface; não substitui o teste visual e auditivo no navegador.
 
 ## Desempenho — Fase C1
 
@@ -258,16 +269,31 @@ A suíte automatizada da correção da votação passou com 142 testes naquela a
 
 ## Redesign do lobby
 
-A segunda tela (lobby após criar ou entrar em uma sala) recebeu um layout voxel alinhado à tela inicial: cabeçalho de navegação, banner ilustrado com paisagem feita em CSS, cartão de código da sala, votação de temas em destaque, grade de participantes e painel de acesso ao mundo 3D. A página aproveita uma largura maior em monitores e mantém disposição responsiva em tablets e celulares. A paisagem decorativa é local, sem imagens ou serviços externos.
+A segunda tela (lobby após criar ou entrar em uma sala) recebeu um layout voxel alinhado à tela inicial: cabeçalho de navegação, banner ilustrado com paisagem feita em CSS, cartão de status da sala, votação de temas em destaque, grade de participantes e painel de acesso ao mundo 3D. A página aproveita uma largura maior em monitores e mantém disposição responsiva em tablets e celulares. A paisagem decorativa é local, sem imagens ou serviços externos.
 
-Os elementos funcionais existentes foram preservados: sair da sala, copiar código, votar em temas, acompanhar estado e resultado da votação, visualizar jogadores, abrir o mundo, consultar o pódio e iniciar nova rodada. O botão de tela cheia do cabeçalho também continua disponível no lobby.
+Os elementos funcionais existentes foram preservados: sair da sala, localizar salas pelo diretório, votar em temas, acompanhar estado e resultado da votação, visualizar jogadores, abrir o mundo, consultar o pódio e iniciar nova rodada. O botão de tela cheia do cabeçalho também continua disponível no lobby.
 
 
 **Validação automatizada do redesign do lobby:** a suíte completa passou com 161 testes e 0 falhas nesta atualização. A aparência final, responsividade e comportamento multiplayer ainda devem ser conferidos no navegador local.
 
+
+## Polimento visual do mundo 3D
+
+O cenário usa um céu em gradiente low-poly, neblina suave, iluminação de preenchimento e silhuetas de montanhas no horizonte. A praça central recebeu canteiros, bancos, aro decorativo e cristais com animação leve. Esses elementos são apenas cenográficos: não alteram os limites, a propriedade dos terrenos nem a validação de construção do servidor.
+
+Os blocos construíveis usam texturas pixel-art procedurais de 16 × 16 geradas em tempo de execução no navegador, sem baixar imagens ou acessar serviços externos. Os padrões variam conforme o material (madeira, tábuas, pedra, tijolos, areia, folhas, estante, feno, telha, entre outros). O filtro Nearest preserva os pixels nítidos. O piso personalizável dos terrenos permanece liso e com cor sólida, sem texturas.
+
+As texturas e geometrias são descartadas ao fechar o mundo 3D. O custo visual permanece sujeito ao perfil gráfico escolhido nas configurações; recomenda-se validar a fluidez no computador anfitrião e nos clientes da rede local.
 
 ## Janela expansível do mundo 3D
 
 Ao abrir **Construir no mundo 3D**, a experiência ocupa toda a área visível do navegador e solicita tela cheia nativa quando o navegador permite. A barra superior oferece três ações: voltar ao lobby, transformar o jogo em janela flutuante ou minimizá-lo.
 
 No modo janela, é possível arrastar a barra superior para posicionar o jogo e usar a alça nativa no canto inferior direito para redimensioná-lo. A posição e o tamanho são lembrados neste navegador. Ao minimizar, a partida continua ativa e pode ser restaurada pela barra no canto inferior direito. O renderer do Three.js acompanha o redimensionamento por `ResizeObserver` e reduz a renderização enquanto a janela está minimizada.
+
+
+## Diretório de salas na rede local
+
+A tela inicial consulta o diretório de salas do servidor local. As salas são atualizadas automaticamente quando são criadas, recebem jogadores, ficam cheias, mudam de fase ou são encerradas. Cada item mostra o anfitrião, ocupação, participantes conectados, tema/fase e se a entrada está liberada. O jogador entra pelo botão **Entrar**, sem digitar código.
+
+O diretório reúne as salas que existem no mesmo processo de servidor ao qual o navegador está conectado. Na partida LAN, um computador hospeda o servidor e os demais dispositivos acessam o endereço IPv4 dele; não é uma descoberta entre vários servidores independentes iniciados em computadores diferentes. Durante contagem regressiva, construção e avaliação, a entrada permanece bloqueada conforme as regras atuais do jogo; salas cheias também aparecem, mas não aceitam novos jogadores. Salas sem participantes conectados ficam temporariamente marcadas como **Aguardando reconexão** e não aceitam entradas; se todos os jogadores deixarem a sala desconectados e os prazos de reconexão expirarem, ela é removida automaticamente do diretório.

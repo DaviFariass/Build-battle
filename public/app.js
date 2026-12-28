@@ -8,13 +8,11 @@
     lobbyView: document.querySelector('#lobby-view'),
     playerName: document.querySelector('#player-name'),
     createButton: document.querySelector('#create-room-button'),
-    joinForm: document.querySelector('#join-room-form'),
-    joinButton: document.querySelector('#join-room-button'),
-    roomCodeInput: document.querySelector('#room-code-input'),
     homeFeedback: document.querySelector('#home-feedback'),
     lobbyFeedback: document.querySelector('#lobby-feedback'),
-    roomCodeValue: document.querySelector('#room-code-value'),
-    copyCodeButton: document.querySelector('#copy-code-button'),
+    roomDirectoryList: document.querySelector('#room-directory-list'),
+    roomDirectoryCount: document.querySelector('#room-directory-count'),
+    refreshRoomsButton: document.querySelector('#refresh-rooms-button'),
     playerCount: document.querySelector('#player-count'),
     playersList: document.querySelector('#players-list'),
     leaveRoomButton: document.querySelector('#leave-room-button'),
@@ -36,6 +34,14 @@
     resultsSubtitle: document.querySelector('#results-subtitle'),
     resultsNextRoundHint: document.querySelector('#results-next-round-hint'),
     nextRoundButton: document.querySelector('#next-round-button'),
+    lanAddressLists: [...document.querySelectorAll('[data-lan-address-list]')],
+    lanCopyButtons: [...document.querySelectorAll('[data-lan-copy]')],
+    chatMessageLists: [...document.querySelectorAll('[data-chat-messages]')],
+    chatForms: [...document.querySelectorAll('[data-chat-form]')],
+    chatInputs: [...document.querySelectorAll('[data-chat-input]')],
+    chatSubmitButtons: [...document.querySelectorAll('[data-chat-submit]')],
+    chatPanels: [...document.querySelectorAll('[data-chat-panel]')],
+    chatToggle: document.querySelector('#world-chat-toggle'),
   };
 
   const state = {
@@ -57,6 +63,11 @@
     resumeToken: null,
     lastObservedPhase: null,
     lastCountdownSecond: null,
+    lanAddresses: [],
+    roomDirectory: [],
+    refreshingRooms: false,
+    chatMessages: [],
+    chatSending: false,
   };
 
   const ROOM_SESSION_KEY = 'voxel-build-battle-room-session';
@@ -68,19 +79,82 @@
     updateActionAvailability();
   }
 
+  async function loadLanAddresses() {
+    try {
+      const response = await fetch('/api/network', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Não foi possível consultar a rede local.');
+      const result = await response.json();
+      state.lanAddresses = Array.isArray(result.addresses) ? result.addresses : [];
+      renderLanAddresses();
+    } catch {
+      state.lanAddresses = [];
+      renderLanAddresses('Não foi possível detectar os endereços.');
+    }
+  }
+
+  function renderLanAddresses(fallbackMessage = 'Nenhum endereço IPv4 privado foi encontrado neste computador.') {
+    elements.lanAddressLists.forEach((container) => {
+      container.replaceChildren();
+      if (!state.lanAddresses.length) {
+        const message = document.createElement('span');
+        message.textContent = fallbackMessage;
+        container.append(message);
+        return;
+      }
+
+      state.lanAddresses.forEach((entry) => {
+        const link = document.createElement('a');
+        link.className = 'lan-address-link';
+        link.href = entry.url;
+        link.textContent = `${entry.name}: ${entry.url}`;
+        link.setAttribute('aria-label', `Abrir jogo por ${entry.name}: ${entry.url}`);
+        container.append(link);
+      });
+    });
+    elements.lanCopyButtons.forEach((button) => { button.disabled = !state.lanAddresses.length; });
+  }
+
+  async function copyLanAddress() {
+    const url = state.lanAddresses[0]?.url;
+    if (!url) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const temporaryInput = document.createElement('textarea');
+        temporaryInput.value = url;
+        temporaryInput.setAttribute('readonly', '');
+        temporaryInput.style.position = 'fixed';
+        temporaryInput.style.opacity = '0';
+        document.body.append(temporaryInput);
+        temporaryInput.select();
+        const copied = document.execCommand('copy');
+        temporaryInput.remove();
+        if (!copied) throw new Error('Área de transferência indisponível.');
+      }
+      showToast('Endereço da rede copiado! As salas aparecem automaticamente na tela inicial.');
+    } catch {
+      showToast(`Endereço para compartilhar: ${url}`);
+    }
+  }
+
   function updateActionAvailability() {
     const connected = Boolean(state.socket?.connected);
     elements.createButton.disabled = !connected || state.busy;
-    elements.joinButton.disabled = !connected || state.busy;
     elements.playerName.disabled = !connected || state.busy;
-    elements.roomCodeInput.disabled = !connected || state.busy;
+    elements.refreshRoomsButton.disabled = !connected || state.busy || state.refreshingRooms;
+    elements.roomDirectoryList.querySelectorAll('[data-room-join]').forEach((button) => {
+      button.disabled = !connected || state.busy || button.dataset.joinable !== 'true';
+    });
+    const chatReady = connected && Boolean(state.currentRoom) && !state.chatSending;
+    elements.chatInputs.forEach((input) => { input.disabled = !chatReady; });
+    elements.chatSubmitButtons.forEach((button) => { button.disabled = !chatReady; });
   }
 
   function setBusy(isBusy) {
     state.busy = isBusy;
     updateActionAvailability();
     elements.createButton.textContent = isBusy ? 'Aguarde...' : 'Criar sala →';
-    elements.joinButton.textContent = isBusy ? 'Aguarde...' : 'Entrar →';
   }
 
   function setFeedback(target, message, kind = 'error') {
@@ -131,20 +205,96 @@
     }
   }
 
-  async function joinRoom(event) {
-    event.preventDefault();
+  async function joinListedRoom(roomCode) {
+    if (!roomCode || state.busy) return;
     setFeedback(elements.homeFeedback, '');
     try {
       state.playerName = getPlayerName();
-      const code = elements.roomCodeInput.value.trim().toUpperCase();
-      if (code.length !== 6) throw new Error('Digite o código de 6 caracteres da sala.');
       setBusy(true);
-      const response = await send('room:join', { code, name: state.playerName });
+      const response = await send('room:join', { code: roomCode, name: state.playerName });
       enterLobby(response.room, response.resumeToken);
     } catch (error) {
       setFeedback(elements.homeFeedback, error.message);
+      await refreshRoomDirectory();
     } finally {
       setBusy(false);
+    }
+  }
+
+  function renderRoomDirectory() {
+    const rooms = state.roomDirectory;
+    elements.roomDirectoryCount.textContent = `${rooms.length} ${rooms.length === 1 ? 'sala' : 'salas'}`;
+    elements.roomDirectoryList.replaceChildren();
+
+    if (!rooms.length) {
+      const empty = document.createElement('p');
+      empty.className = 'room-directory-empty';
+      empty.textContent = 'Nenhuma sala aberta neste servidor. Crie uma sala para começar a partida.';
+      elements.roomDirectoryList.append(empty);
+      return;
+    }
+
+    rooms.forEach((room) => {
+      const item = document.createElement('article');
+      item.className = 'room-directory-item';
+      item.setAttribute('role', 'listitem');
+
+      const information = document.createElement('div');
+      information.className = 'room-directory-information';
+
+      const title = document.createElement('strong');
+      title.className = 'room-directory-host';
+      title.textContent = `Sala de ${room.hostName || 'Anfitrião'}`;
+
+      const details = document.createElement('span');
+      details.className = 'room-directory-details';
+      details.textContent = `${room.playerCount}/${room.maxPlayers} vagas ocupadas · ${room.connectedPlayerCount} online`;
+
+      const phase = document.createElement('span');
+      phase.className = 'room-directory-phase';
+      phase.textContent = `${room.phaseLabel} · ${room.themeName}`;
+      information.append(title, details, phase);
+
+      const action = document.createElement('div');
+      action.className = 'room-directory-action';
+
+      const status = document.createElement('span');
+      const statusClass = room.joinable ? 'available' : (room.statusLabel === 'Sala cheia' ? 'full' : 'running');
+      status.className = `room-directory-status is-${statusClass}`;
+      status.textContent = room.statusLabel || (room.joinable ? 'Disponível' : 'Indisponível');
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'room-directory-join';
+      button.dataset.roomJoin = 'true';
+      button.dataset.joinable = room.joinable ? 'true' : 'false';
+      button.textContent = room.joinable ? 'Entrar →' : (statusClass === 'full' ? 'Lotada' : 'Aguarde');
+      button.disabled = !room.joinable || !state.socket?.connected || state.busy;
+      button.addEventListener('click', () => joinListedRoom(room.code));
+
+      action.append(status, button);
+      item.append(information, action);
+      elements.roomDirectoryList.append(item);
+    });
+
+    updateActionAvailability();
+  }
+
+  async function refreshRoomDirectory() {
+    if (!state.socket?.connected || state.refreshingRooms) return;
+    state.refreshingRooms = true;
+    updateActionAvailability();
+    elements.roomDirectoryCount.textContent = 'Atualizando...';
+    try {
+      const response = await send('rooms:list');
+      state.roomDirectory = Array.isArray(response.rooms) ? response.rooms : [];
+      renderRoomDirectory();
+    } catch (error) {
+      elements.roomDirectoryCount.textContent = 'Indisponível';
+      setFeedback(elements.homeFeedback, error.message);
+    } finally {
+      state.refreshingRooms = false;
+      updateActionAvailability();
     }
   }
 
@@ -164,7 +314,6 @@
   function renderRoom(room) {
     if (!room) return;
     state.currentRoom = room;
-    elements.roomCodeValue.textContent = room.code;
     elements.playerCount.textContent = `${room.playerCount}/${room.maxPlayers}`;
     elements.playersList.replaceChildren();
 
@@ -207,7 +356,86 @@
     });
 
     renderThemePanel(room);
+    renderChat(room.chatMessages);
     window.dispatchEvent(new CustomEvent('voxel:players-state', { detail: room.players || [] }));
+  }
+
+  function renderChat(messages = []) {
+    state.chatMessages = Array.isArray(messages) ? messages.slice(-60) : [];
+    elements.chatMessageLists.forEach((container) => {
+      const wasNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
+      const firstRender = container.dataset.chatReady !== 'true';
+      container.replaceChildren();
+      if (!state.chatMessages.length) {
+        const empty = document.createElement('p');
+        empty.className = 'room-chat-empty';
+        empty.textContent = 'As mensagens enviadas aqui aparecem para todos os jogadores desta sala.';
+        container.append(empty);
+        return;
+      }
+
+      state.chatMessages.forEach((message) => {
+        const item = document.createElement('article');
+        item.className = 'room-chat-message';
+        const author = document.createElement('strong');
+        author.textContent = message.playerName || 'Jogador';
+        const time = document.createElement('time');
+        const sentAt = Number(message.sentAt);
+        time.dateTime = new Date(Number.isFinite(sentAt) ? sentAt : Date.now()).toISOString();
+        time.textContent = new Date(Number.isFinite(sentAt) ? sentAt : Date.now())
+          .toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        const body = document.createElement('p');
+        body.textContent = message.text || '';
+        item.append(author, time, body);
+        container.append(item);
+      });
+      if (wasNearBottom || firstRender) container.scrollTop = container.scrollHeight;
+      container.dataset.chatReady = 'true';
+    });
+    updateActionAvailability();
+  }
+
+  function appendChatMessage(message) {
+    if (!message || !state.currentRoom) return;
+    const exists = state.chatMessages.some((item) => item.id === message.id);
+    if (exists) return;
+    state.chatMessages.push(message);
+    state.chatMessages = state.chatMessages.slice(-60);
+    state.currentRoom.chatMessages = state.chatMessages;
+    renderChat(state.chatMessages);
+  }
+
+  async function submitChatMessage(event) {
+    event.preventDefault();
+    if (state.chatSending || !state.currentRoom) return;
+    const form = event.currentTarget;
+    const input = form.querySelector('[data-chat-input]');
+    const text = input?.value?.trim();
+    if (!text) { input?.focus(); return; }
+
+    state.chatSending = true;
+    updateActionAvailability();
+    try {
+      const response = await send('chat:send', { text });
+      appendChatMessage(response.message);
+      if (input) input.value = '';
+      if (form.closest('#chat-panel-world')) input?.blur();
+      else input?.focus();
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      state.chatSending = false;
+      updateActionAvailability();
+    }
+  }
+
+  function setWorldChatOpen(open) {
+    const panel = document.querySelector('#chat-panel-world');
+    if (!panel || !elements.chatToggle) return;
+    panel.classList.toggle('hidden', !open);
+    elements.chatToggle.setAttribute('aria-expanded', String(open));
+    elements.chatToggle.setAttribute('aria-label', open ? 'Fechar chat da sala' : 'Abrir chat da sala');
+    if (open) panel.querySelector('[data-chat-input]')?.focus();
   }
 
   function formatClock(milliseconds) {
@@ -306,7 +534,7 @@
       elements.themeVoteStatus.textContent = review
         ? `Construção ${review.index} de ${review.total} · votos recebidos ${review.votedCount}/${review.requiredVotes}.`
         : 'Apresentando as construções.';
-      elements.themeActionHint.textContent = 'Avalie cada construção com uma das sete categorias clássicas, de Super Poop a Legendary. O autor permanece anônimo.';
+      elements.themeActionHint.textContent = 'Visite cada construção livremente. O nome do construtor e as sete opções de nota aparecem na faixa inferior.';
     } else if (game.phase === 'results') {
       elements.themePhasePill.textContent = 'RESULTADO';
       elements.themeVoteStatus.textContent = 'A votação terminou. O pódio da rodada está pronto.';
@@ -439,12 +667,12 @@
     heading.className = 'review-heading';
     const kicker = document.createElement('p');
     kicker.className = 'eyebrow';
-    kicker.textContent = 'APRESENTAÇÃO ANÔNIMA';
+    kicker.textContent = `OBRA DE ${review.playerName || 'JOGADOR'}`;
     const title = document.createElement('h2');
     title.textContent = `Construção ${review.index} de ${review.total}`;
     const subtitle = document.createElement('p');
     subtitle.className = 'review-subtitle';
-    subtitle.textContent = `Observe o terreno destacado no mundo 3D. O nome de quem construiu não será mostrado durante a votação.`;
+    subtitle.textContent = 'A cabine foi aberta. Caminhe ao redor da construção e escolha sua nota; a próxima obra será exibida automaticamente.';
     heading.append(kicker, title, subtitle);
 
     const status = document.createElement('div');
@@ -522,6 +750,11 @@
     createReviewPanelContent(elements.reviewPanelLobby, room, false);
     createReviewPanelContent(elements.reviewPanelWorld, room, true);
   }
+
+  window.addEventListener('voxel:review-vote-hotkey', (event) => {
+    const score = Number(event.detail?.score);
+    if ([1, 2, 4, 7, 10, 14, 18].includes(score)) castBuildVote(score);
+  });
 
   async function castBuildVote(score) {
     const review = state.currentRoom?.game?.review;
@@ -672,6 +905,9 @@
       await send('room:leave');
       clearRoomSession();
       state.currentRoom = null;
+      state.chatMessages = [];
+      renderChat([]);
+      setWorldChatOpen(false);
       elements.lobbyView.classList.add('hidden');
       elements.homeView.classList.remove('hidden');
       window.voxelSettings?.animate(elements.homeView);
@@ -681,17 +917,6 @@
       setFeedback(elements.lobbyFeedback, error.message);
     } finally {
       elements.leaveRoomButton.disabled = false;
-    }
-  }
-
-  async function copyRoomCode() {
-    const code = state.currentRoom?.code;
-    if (!code) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      showToast('Código copiado! Envie para seus amigos.');
-    } catch {
-      showToast(`Código da sala: ${code}`);
     }
   }
 
@@ -777,6 +1002,7 @@
 
     state.socket.on('connect', () => {
       setConnection('connected', 'Servidor local conectado');
+      refreshRoomDirectory();
       restoreRoomSession(state.socket.id);
     });
     state.socket.on('disconnect', () => {
@@ -786,19 +1012,30 @@
       }
     });
     state.socket.on('connect_error', () => setConnection('disconnected', 'Servidor local indisponível'));
+    state.socket.on('rooms:directory', (rooms) => {
+      state.roomDirectory = Array.isArray(rooms) ? rooms : [];
+      renderRoomDirectory();
+    });
     state.socket.on('room:state', (room) => {
       if (state.currentRoom?.code === room.code) renderRoom(room);
     });
+    state.socket.on('chat:message', (message) => appendChatMessage(message));
   }
 
   elements.createButton.addEventListener('click', createRoom);
-  elements.joinForm.addEventListener('submit', joinRoom);
-  elements.roomCodeInput.addEventListener('input', () => {
-    elements.roomCodeInput.value = elements.roomCodeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-  });
+  elements.refreshRoomsButton.addEventListener('click', refreshRoomDirectory);
   elements.leaveRoomButton.addEventListener('click', leaveRoom);
-  elements.copyCodeButton.addEventListener('click', copyRoomCode);
   elements.nextRoundButton.addEventListener('click', startNextRound);
+  elements.lanCopyButtons.forEach((button) => button.addEventListener('click', copyLanAddress));
+  elements.chatForms.forEach((form) => form.addEventListener('submit', submitChatMessage));
+  elements.chatInputs.forEach((input) => input.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && input.closest('#chat-panel-world')) setWorldChatOpen(false);
+  }));
+  elements.chatToggle?.addEventListener('click', () => {
+    const panel = document.querySelector('#chat-panel-world');
+    setWorldChatOpen(Boolean(panel?.classList.contains('hidden')));
+  });
+  document.querySelectorAll('[data-chat-close]').forEach((button) => button.addEventListener('click', () => setWorldChatOpen(false)));
 
   try {
     const savedName = localStorage.getItem('voxel-build-battle-player-name');
@@ -816,6 +1053,7 @@
   };
 
   connect();
+  loadLanAddresses();
   updateActionAvailability();
   state.gameClockTimer = window.setInterval(() => {
     if (state.currentRoom?.game) {
