@@ -308,7 +308,15 @@ class RoomManager {
     if (!['theme-voting', 'build-ended', 'results'].includes(room.game.phase)) {
       return { ok: false, error: 'A rodada já começou. Aguarde o encerramento para entrar na próxima.' };
     }
-    if (['theme-voting', 'results'].includes(room.game.phase)) this.pruneExpiredDisconnectedPlayers(room);
+    if (['theme-voting', 'results'].includes(room.game.phase)) {
+      const roomDeleted = this.pruneExpiredDisconnectedPlayers(room);
+      if (roomDeleted || this.rooms.get(code) !== room) {
+        return { ok: false, error: 'Sala não encontrada. Atualize a lista e tente novamente.' };
+      }
+    }
+    if (![...room.players.values()].some((player) => player.connected)) {
+      return { ok: false, error: 'Ninguém está conectado a esta sala no momento. Aguarde a reconexão de um participante.' };
+    }
     if (room.players.size >= this.maxPlayers) return { ok: false, error: 'Essa sala já está cheia.' };
 
     const nameAlreadyUsed = [...room.players.values()].some(
@@ -360,6 +368,10 @@ class RoomManager {
         .sort((a, b) => a.joinedAt - b.joinedAt)[0];
       room.hostId = nextHost?.id ?? null;
     }
+
+    const deleted = this.deleteRoomIfAbandoned(room);
+    if (deleted) this.notifyGameStateChange(room.code);
+    return deleted;
   }
 
   advanceReviewIfReadyAfterPresenceChange(room) {
@@ -456,10 +468,11 @@ class RoomManager {
 
       player.reconnectTimer = this.setTimeoutFn(() => {
         const current = room.players.get(socketId);
-        if (current !== player || player.connected) return;
+        if (this.rooms.get(code) !== room || current !== player || player.connected) return;
         player.reconnectTimer = null;
         player.reconnectExpired = true;
         player.resumeTokenHash = null;
+        this.deleteRoomIfAbandoned(room);
         this.notifyGameStateChange(code);
       }, this.reconnectGraceMs);
 
@@ -514,16 +527,40 @@ class RoomManager {
     if (!room) return { ok: false, error: 'Sala não encontrada.' };
     const player = room.players.get(socketId);
     if (!player || !player.connected) return { ok: false, error: 'Jogador desconectado ou fora da sala.' };
-    if (!['build-countdown', 'building'].includes(room.game.phase)) {
+    if (!['build-countdown', 'building', 'reviewing', 'results'].includes(room.game.phase)) {
       return { ok: false, error: 'A movimentação sincronizada não está liberada nesta fase.' };
     }
 
     const { x, y, z, yaw } = rawPosition ?? {};
     if (![x, y, z, yaw].every(Number.isFinite)) return { ok: false, error: 'Posição inválida.' };
+    const privateBuildPhase = ['build-countdown', 'building'].includes(room.game.phase);
+    const maximumPlayerHeight = privateBuildPhase ? MAX_BUILD_HEIGHT + 1.3 : MAX_BUILD_HEIGHT + 8;
     if (x < ARENA_BOUNDS.minX + 0.25 || x > ARENA_BOUNDS.maxX - 0.25
       || z < ARENA_BOUNDS.minZ + 0.25 || z > ARENA_BOUNDS.maxZ - 0.25
-      || y < 1.2 || y > MAX_BUILD_HEIGHT + 8) {
+      || y < 1.2 || y > maximumPlayerHeight) {
       return { ok: false, error: 'Posição fora dos limites da arena.' };
+    }
+
+    // Durante a construção, cada jogador fica restrito à própria cabine.
+    // Na avaliação, a cabine da obra atual é aberta; no resultado, o espaço
+    // liberado passa a ser o terreno do vencedor.
+    let movementPlot = null;
+    const movementMargin = 0.65;
+    if (['build-countdown', 'building'].includes(room.game.phase)) {
+      movementPlot = this.getPlotDefinition(player.plotId);
+    } else if (room.game.phase === 'reviewing') {
+      const candidateId = room.game.reviewOrder[room.game.reviewIndex];
+      const candidate = room.players.get(candidateId);
+      movementPlot = this.getPlotDefinition(candidate?.plotId);
+    } else if (room.game.phase === 'results') {
+      const winner = room.game.results.find((entry) => entry.submittedBuild && entry.votesReceived > 0);
+      movementPlot = this.getPlotDefinition(winner?.plotId);
+    }
+    if (movementPlot && (x < movementPlot.minX + movementMargin
+      || x > movementPlot.maxX - movementMargin
+      || z < movementPlot.minZ + movementMargin
+      || z > movementPlot.maxZ - movementMargin)) {
+      return { ok: false, error: 'Movimentação fora da área liberada para esta fase.' };
     }
 
     const now = this.now();
@@ -549,7 +586,7 @@ class RoomManager {
       player: {
         id: player.id,
         name: player.name,
-        plotId: player.plotId,
+        ...(room.game.phase === 'reviewing' ? {} : { plotId: player.plotId }),
         position: { ...player.position },
         connected: true,
       },
@@ -579,9 +616,7 @@ class RoomManager {
       this.handleReviewPlayerDeparture(room, socketId);
 
       let hostChanged = false;
-      if (room.players.size === 0) {
-        this.clearGameTimers(room);
-        this.rooms.delete(code);
+      if (this.deleteRoomIfAbandoned(room)) {
         return { code, deleted: true, hostChanged: false, removedBlocks, departedPlotId: player.plotId };
       }
 
@@ -685,6 +720,7 @@ class RoomManager {
       index: room.game.reviewIndex + 1,
       total: room.game.reviewOrder.length,
       plotId: plot.id,
+      playerName: candidate.name,
       plot: { id: plot.id, minX: plot.minX, maxX: plot.maxX, minZ: plot.minZ, maxZ: plot.maxZ, row: plot.row, index: plot.index },
       votedCount: ratings.size,
       requiredVotes: Math.max(0, room.game.roundPlayerIds.filter((id) => id !== candidate.id && room.players.get(id)?.connected).length),
@@ -824,6 +860,11 @@ class RoomManager {
 
     room.game.reviewStartedAt = this.now();
     room.game.reviewEndsAt = room.game.reviewStartedAt + this.reviewDurationMs;
+    const candidate = room.players.get(candidateId);
+    const candidatePlot = this.getPlotDefinition(candidate?.plotId);
+    if (candidatePlot) {
+      positionPlayersAroundPlot(room, candidatePlot, room.game.roundPlayerIds);
+    }
     const expectedVotes = room.game.roundPlayerIds.filter((id) => id !== candidateId && room.players.has(id)).length;
     const ratings = room.game.ratings.get(candidateId) ?? new Map();
     if (ratings.size >= expectedVotes) {
@@ -894,6 +935,11 @@ class RoomManager {
       submittedBuild: entry.submittedBuild,
     }));
     room.game.phase = 'results';
+
+    // Reúne todos os participantes ao redor da construção vencedora.
+    const winner = room.game.results.find((entry) => entry.submittedBuild && entry.votesReceived > 0);
+    const winnerPlot = this.getPlotDefinition(winner?.plotId);
+    if (winnerPlot) positionPlayersAroundPlot(room, winnerPlot, room.game.roundPlayerIds);
   }
 
   handleReviewPlayerDeparture(room, socketId) {
@@ -990,6 +1036,10 @@ class RoomManager {
     room.game.phase = 'build-countdown';
     room.game.resultEndsAt = null;
     room.game.countdownEndsAt = this.now() + this.countdownDurationMs;
+    for (const player of room.players.values()) {
+      player.position = { ...getPlotSpawnPosition(this.getPlotDefinition(player.plotId)), flightMode: false };
+      player.lastMovementAt = 0;
+    }
     room.game.countdownTimer = this.setTimeoutFn(() => {
       room.game.countdownTimer = null;
       if (this.rooms.get(room.code) !== room || room.game.phase !== 'build-countdown') return;
@@ -1038,6 +1088,21 @@ class RoomManager {
       if (room.game[key] !== null) this.clearTimeoutFn(room.game[key]);
       room.game[key] = null;
     }
+  }
+
+  deleteRoomIfAbandoned(room) {
+    if (!room || this.rooms.get(room.code) !== room) return false;
+    const players = [...room.players.values()];
+    const everyoneExpired = players.every((player) => !player.connected && player.reconnectExpired);
+    if (!everyoneExpired) return false;
+
+    this.clearGameTimers(room);
+    for (const player of players) {
+      if (player.reconnectTimer !== null) this.clearTimeoutFn(player.reconnectTimer);
+      player.reconnectTimer = null;
+    }
+    this.rooms.delete(room.code);
+    return true;
   }
 
   notifyGameStateChange(roomCode) {
@@ -1185,20 +1250,31 @@ class RoomManager {
         roomCode: room.code,
         playerId: socketId,
         ownPlotId: player.plotId,
-        players: room.game.phase === 'reviewing' ? [] : [...room.players.values()]
-          .filter((candidate) => candidate.connected)
-          .map((candidate) => ({
-            id: candidate.id,
-            name: candidate.name,
-            plotId: candidate.plotId,
-            connected: true,
-            position: { ...candidate.position },
-          })),
+        players: room.game.phase === 'reviewing'
+          ? [{ id: socketId, name: '', connected: true, position: { ...player.position } }]
+          : [...room.players.values()]
+            .filter((candidate) => candidate.connected)
+            .map((candidate) => ({
+              id: candidate.id,
+              name: candidate.name,
+              plotId: candidate.plotId,
+              connected: true,
+              position: { ...candidate.position },
+            })),
         plots: this.getPublicPlots(room.code, socketId),
         // During review, remove author IDs from block snapshots as well as plot metadata.
-        blocks: [...room.blocks.values()].map((block) => room.game.phase === 'reviewing'
-          ? ({ x: block.x, y: block.y, z: block.z, blockType: block.blockType, ownerId: null, ownerName: '' })
-          : ({ ...block })),
+        blocks: [...room.blocks.values()]
+          .filter((block) => {
+            if (room.game.phase === 'reviewing') return true;
+            if (room.game.phase === 'results') {
+              const winner = room.game.results.find((entry) => entry.submittedBuild && entry.votesReceived > 0);
+              return Boolean(winner && block.ownerId === winner.playerId);
+            }
+            return block.ownerId === socketId;
+          })
+          .map((block) => room.game.phase === 'reviewing'
+            ? ({ x: block.x, y: block.y, z: block.z, blockType: block.blockType, ownerId: null, ownerName: '' })
+            : ({ ...block })),
         arena: {
           bounds: { ...ARENA_BOUNDS },
           hub: { ...HUB_BOUNDS },
@@ -1351,7 +1427,8 @@ class RoomManager {
         const connectedPlayers = players.filter((player) => player.connected);
         const host = players.find((player) => player.id === room.hostId);
         const isFull = players.length >= this.maxPlayers;
-        const joinable = !isFull && joinablePhases.has(room.game.phase);
+        const hasConnectedPlayers = connectedPlayers.length > 0;
+        const joinable = hasConnectedPlayers && !isFull && joinablePhases.has(room.game.phase);
 
         return {
           code: room.code,
@@ -1364,7 +1441,9 @@ class RoomManager {
           themeName: room.game.selectedTheme?.name
             ?? (room.game.phase === 'theme-voting' ? 'Escolhendo tema' : 'Tema não definido'),
           joinable,
-          statusLabel: isFull ? 'Sala cheia' : (joinable ? 'Disponível' : 'Partida em andamento'),
+          statusLabel: !hasConnectedPlayers
+            ? 'Aguardando reconexão'
+            : (isFull ? 'Sala cheia' : (joinable ? 'Disponível' : 'Partida em andamento')),
           createdAt: room.createdAt,
         };
       })
@@ -1428,6 +1507,28 @@ function createResumeToken() {
   return randomBytes(32).toString('hex');
 }
 
+function positionPlayersAroundPlot(room, plot, playerIds = []) {
+  const participants = [...room.players.values()]
+    .filter((player) => player.connected && playerIds.includes(player.id))
+    .sort((a, b) => a.joinedAt - b.joinedAt);
+  const centerX = (plot.minX + plot.maxX) / 2;
+  const centerZ = (plot.minZ + plot.maxZ) / 2;
+  const radius = 8.4;
+  participants.forEach((player, index) => {
+    const angle = (Math.PI * 2 * index) / Math.max(1, participants.length) - Math.PI / 2;
+    const x = centerX + Math.cos(angle) * radius;
+    const z = centerZ + Math.sin(angle) * radius;
+    player.position = {
+      x,
+      y: 1.7,
+      z,
+      yaw: Math.atan2(x - centerX, z - centerZ),
+      flightMode: false,
+    };
+    player.lastMovementAt = 0;
+  });
+}
+
 function hashResumeToken(rawToken) {
   if (typeof rawToken !== 'string' || !/^[a-f0-9]{64}$/i.test(rawToken)) return null;
   return createHash('sha256').update(rawToken.toLowerCase()).digest('hex');
@@ -1442,11 +1543,12 @@ function rekeyMapEntry(map, oldKey, newKey) {
 
 function getPlotSpawnPosition(plot) {
   const centerX = (plot.minX + plot.maxX) / 2;
+  const centerZ = (plot.minZ + plot.maxZ) / 2;
   const north = plot.row === 'north';
   return {
     x: centerX,
     y: 1.7,
-    z: north ? plot.maxZ + 1.9 : plot.minZ - 1.9,
+    z: north ? centerZ + 7 : centerZ - 7,
     yaw: north ? 0 : Math.PI,
   };
 }

@@ -30,7 +30,7 @@ test('céu possui gradiente low-poly, iluminação de preenchimento e neblina at
   assert.match(world, /skyGeometry\.setAttribute\('color'/);
   assert.match(world, /vertexColors: true/);
   assert.match(world, /new THREE\.AmbientLight/);
-  assert.match(world, /new THREE\.Fog\(0xc7dedb, 112, 205\)/);
+  assert.match(world, /new THREE\.Fog\(0xcbe9fb, 132, 228\)/);
 });
 
 test('hub recebe detalhes de praça e cristais animados sem alterar terrenos', () => {

@@ -53,6 +53,12 @@ test('documentação orienta a mesma rede e não recomenda abertura pública do 
   assert.match(readme, /não configure encaminhamento de porta/);
 });
 
+
+test('APIs identificam explicitamente o acesso pela rede local', () => {
+  assert.equal((server.match(/lanAccess: true/g) || []).length, 2);
+  assert.doesNotMatch(server, /localOnly:\s*true/);
+});
+
 test('detecção de endereços filtra interfaces internas, IPs públicos e IPv6', () => {
   const addresses = getLocalNetworkAddresses(3000, {
     'Ethernet 2': [

@@ -143,7 +143,7 @@ test('cria uma sala com o criador como anfitrião', () => {
       connected: true,
       plotId: 'P1',
       plotLabel: 'Terreno 1',
-      position: { x: -46.5, y: 1.7, z: -19.1, yaw: 0, flightMode: false },
+      position: { x: -46.5, y: 1.7, z: -27.5, yaw: 0, flightMode: false },
     },
   ]);
 });

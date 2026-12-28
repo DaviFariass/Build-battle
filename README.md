@@ -10,7 +10,7 @@ Jogo local de construção competitiva em blocos 3D, inspirado no formato Build 
 
 Os jogadores criam salas ou escolhem uma partida na lista de salas do servidor local, votam em um tema entre três opções, constroem em terrenos individuais e depois avaliam anonimamente as criações. O servidor local controla as fases da partida, as construções, os votos e os resultados.
 
-**Escopo:** execução local pelo navegador, sem hospedagem, matchmaking pela internet, autenticação externa ou banco de dados remoto. O multiplayer atual foi pensado para sessões locais, por exemplo, em várias abas/janelas no mesmo computador.
+**Escopo:** execução pelo navegador em um computador anfitrião, com acesso por outros dispositivos da mesma rede local (LAN). Não há hospedagem, matchmaking pela internet, autenticação externa ou banco de dados remoto.
 
 ## Estado atual
 
@@ -296,4 +296,4 @@ No modo janela, é possível arrastar a barra superior para posicionar o jogo e 
 
 A tela inicial consulta o diretório de salas do servidor local. As salas são atualizadas automaticamente quando são criadas, recebem jogadores, ficam cheias, mudam de fase ou são encerradas. Cada item mostra o anfitrião, ocupação, participantes conectados, tema/fase e se a entrada está liberada. O jogador entra pelo botão **Entrar**, sem digitar código.
 
-O diretório reúne as salas que existem no mesmo processo de servidor ao qual o navegador está conectado. Na partida LAN, um computador hospeda o servidor e os demais dispositivos acessam o endereço IPv4 dele; não é uma descoberta entre vários servidores independentes iniciados em computadores diferentes. Durante contagem regressiva, construção e avaliação, a entrada permanece bloqueada conforme as regras atuais do jogo; salas cheias também aparecem, mas não aceitam novos jogadores.
+O diretório reúne as salas que existem no mesmo processo de servidor ao qual o navegador está conectado. Na partida LAN, um computador hospeda o servidor e os demais dispositivos acessam o endereço IPv4 dele; não é uma descoberta entre vários servidores independentes iniciados em computadores diferentes. Durante contagem regressiva, construção e avaliação, a entrada permanece bloqueada conforme as regras atuais do jogo; salas cheias também aparecem, mas não aceitam novos jogadores. Salas sem participantes conectados ficam temporariamente marcadas como **Aguardando reconexão** e não aceitam entradas; se todos os jogadores deixarem a sala desconectados e os prazos de reconexão expirarem, ela é removida automaticamente do diretório.

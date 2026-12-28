@@ -32,18 +32,19 @@ test('servidor valida e transmite alteração de fundo', () => {
 });
 
 test('placas frontais são ocultadas durante a avaliação', () => {
-  assert.match(world, /if\s*\(!isReviewing\)\s*\{\s*const labelCanvas/);
+  assert.match(world, /if\s*\(!isShowcasing\)\s*\{\s*const labelCanvas/);
 });
 
 test('avaliação permite capturar mouse, mas não permite construir ou remover', () => {
-  assert.match(world, /function onCanvasClick\(\)\s*\{\s*if\s*\(gameState\?\.phase === 'results'\) return;/);
+  assert.match(world, /function onCanvasClick\(\)\s*\{\s*if\s*\(\['reviewing', 'results'\]\.includes\(gameState\?\.phase\)\) return;/);
+  assert.match(world, /function onCanvasClick\(\)[\s\S]{0,320}requestPointerLock/);
   assert.match(world, /function onCanvasMouseDown\(event\)\s*\{\s*if\s*\(gameState\?\.phase !== 'building'\) return;/);
   assert.match(world, /function onCanvasWheel\(event\)\s*\{\s*if\s*\(gameState\?\.phase !== 'building'\) return;/);
 });
 
 test('movimentação de avaliação é limitada aos arredores do terreno em exibição', () => {
   assert.match(world, /reviewMovementBounds\s*=\s*\{/);
-  assert.match(world, /gameState\?\.phase === 'reviewing' && reviewMovementBounds/);
+  assert.match(world, /\['reviewing', 'results'\]\.includes\(gameState\?\.phase\) && reviewMovementBounds/);
   assert.match(world, /reviewMovementBounds\.minX/);
   assert.match(world, /reviewMovementBounds\.maxZ/);
 });

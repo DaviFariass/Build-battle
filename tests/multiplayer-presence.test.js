@@ -20,6 +20,7 @@ function createFakeClock(startAt = 1_900_000_000_000) {
       return id;
     },
     clearTimeoutFn(id) { tasks.delete(id); },
+    pendingCount: () => tasks.size,
     advance(ms) {
       const target = time + ms;
       while (true) {
@@ -86,7 +87,7 @@ test('desconexão preserva jogador, terreno e construção durante a janela de r
   assert.equal(room.players.get('socket-a').connected, false);
   assert.equal(room.blocks.size, 1);
   assert.equal(manager.getPublicState('C2TEST').players[0].connected, false);
-  assert.equal(manager.getBuildState('C2TEST', 'socket-b').state.blocks.length, 1);
+  assert.equal(manager.getBuildState('C2TEST', 'socket-b').state.blocks.length, 0, 'a construção de outro jogador permanece privada durante a fase de build');
   assert.ok(created.resumeToken);
 });
 
@@ -97,7 +98,7 @@ test('reconexão recupera a mesma identidade, terreno, posição, blocos e hist�
   startBuild(manager, ['socket-a', 'socket-b']);
   const placed = placeOneBlock(manager, 'socket-a');
   assert.equal(placed.ok, true);
-  manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45.5, y: 2.2, z: -18.1, yaw: 0.75 });
+  manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45.5, y: 2.2, z: -27.1, yaw: 0.75 });
   manager.disconnectPlayer('socket-a');
 
   const resumed = manager.resumePlayer('C2TEST', 'socket-a-new', created.resumeToken);
@@ -141,28 +142,89 @@ test('token expirado bloqueia reconexão, mas mantém a construção até a pró
   assert.equal(manager.rooms.get('C2TEST').blocks.size, 0);
 });
 
+
+test('remove sala fantasma quando todos desconectam e os prazos de reconexão terminam', () => {
+  const manager = createManager({ reconnectGraceMs: 500 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('C2TEST', 'socket-b', 'Ana');
+  const room = manager.rooms.get('C2TEST');
+
+  let staleGameTimerRan = false;
+  room.game.resultTimer = manager.setTimeoutFn(() => { staleGameTimerRan = true; }, 5_000);
+
+  manager.disconnectPlayer('socket-a');
+  manager.testClock.advance(250);
+  manager.disconnectPlayer('socket-b');
+
+  const waiting = manager.getPublicRoomDirectory()[0];
+  assert.equal(waiting.connectedPlayerCount, 0);
+  assert.equal(waiting.joinable, false);
+  assert.equal(waiting.statusLabel, 'Aguardando reconexão');
+  assert.equal(manager.countRooms(), 1, 'a sala deve respeitar o prazo de reconexão de cada jogador');
+
+  manager.testClock.advance(250);
+  assert.equal(manager.countRooms(), 1, 'o primeiro prazo expirado não deve apagar a sala enquanto o segundo continua ativo');
+  manager.testClock.advance(250);
+
+  assert.equal(manager.countRooms(), 0);
+  assert.deepEqual(manager.getPublicRoomDirectory(), []);
+  assert.equal(manager.testClock.pendingCount(), 0, 'timers de jogo e reconexão devem ser cancelados ao apagar a sala');
+  manager.testClock.advance(10_000);
+  assert.equal(staleGameTimerRan, false, 'nenhum timer da sala removida pode executar depois');
+});
+
+test('se o último jogador conectado sair depois que os demais expiraram, a sala é removida', () => {
+  const manager = createManager({ reconnectGraceMs: 500 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('C2TEST', 'socket-b', 'Ana');
+
+  manager.disconnectPlayer('socket-a');
+  manager.testClock.advance(500);
+  assert.equal(manager.countRooms(), 1);
+  assert.equal(manager.rooms.get('C2TEST').players.get('socket-a').reconnectExpired, true);
+
+  const departure = manager.removePlayer('socket-b');
+  assert.equal(departure.deleted, true);
+  assert.equal(manager.countRooms(), 0);
+  assert.deepEqual(manager.getPublicRoomDirectory(), []);
+});
+
+test('expiração de um jogador não apaga sala enquanto outro permanece conectado', () => {
+  const manager = createManager({ reconnectGraceMs: 500 });
+  manager.createRoom('socket-a', 'Davi');
+  manager.joinRoom('C2TEST', 'socket-b', 'Ana');
+
+  manager.disconnectPlayer('socket-a');
+  manager.testClock.advance(500);
+
+  assert.equal(manager.countRooms(), 1);
+  assert.equal(manager.rooms.get('C2TEST').players.get('socket-a').reconnectExpired, true);
+  assert.equal(manager.rooms.get('C2TEST').players.get('socket-b').connected, true);
+  assert.equal(manager.getPublicRoomDirectory()[0].connectedPlayerCount, 1);
+});
+
 test('movimentação sincronizada valida arena, fase, valores e limita frequência', () => {
   const manager = createManager();
   manager.createRoom('socket-a', 'Davi');
   manager.joinRoom('C2TEST', 'socket-b', 'Ana');
   startBuild(manager, ['socket-a', 'socket-b']);
 
-  const first = manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -46, y: 1.7, z: -19, yaw: 0.3 });
+  const first = manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -46, y: 1.7, z: -27, yaw: 0.3 });
   assert.equal(first.ok, true);
   assert.equal(first.player.position.x, -46);
-  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45, y: 1.7, z: -19, yaw: 0.4 }).skipped, true);
+  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45.5, y: 1.7, z: -27, yaw: 0.4 }).skipped, true);
 
   manager.testClock.advance(50);
-  const second = manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45, y: 2, z: -18, yaw: 0.5 });
+  const second = manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45.5, y: 2, z: -27, yaw: 0.5 });
   assert.equal(second.ok, true);
-  assert.equal(manager.getBuildState('C2TEST', 'socket-b').state.players.find((p) => p.id === 'socket-a').position.x, -45);
+  assert.equal(manager.getBuildState('C2TEST', 'socket-b').state.players.find((p) => p.id === 'socket-a').position.x, -45.5);
 
   manager.testClock.advance(50);
-  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: 999, y: 2, z: -18, yaw: 0 }).ok, false);
+  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: 999, y: 2, z: -27, yaw: 0 }).ok, false);
   manager.testClock.advance(50);
-  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45, y: 41, z: -18, yaw: 0 }).ok, false);
+  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -45.5, y: 41, z: -27, yaw: 0 }).ok, false);
   manager.testClock.advance(50);
-  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -10, y: 2, z: -18, yaw: 0 }).ok, false);
+  assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: -10, y: 2, z: -27, yaw: 0 }).ok, false);
   manager.testClock.advance(50);
   assert.equal(manager.updatePlayerPosition('C2TEST', 'socket-a', { x: Number.NaN, y: 2, z: -18, yaw: 0 }).ok, false);
 });
@@ -236,7 +298,10 @@ test('reconexão do autor atual durante revisão preserva ordem e anonimato', ()
   assert.equal(room.players.get(resumedId).connected, true);
 
   const snapshot = manager.getBuildState('C2TEST', resumedId).state;
-  assert.equal(snapshot.players.length, 0, 'posições e identidades de jogadores não aparecem durante a avaliação');
+  assert.equal(snapshot.players.length, 1, 'cada cliente recebe apenas a própria posição durante a avaliação');
+  assert.equal(snapshot.players[0].id, resumedId);
+  assert.equal('plotId' in snapshot.players[0], false);
+  assert.equal(manager.getPublicGameState('C2TEST', resumedId).review.playerName, room.players.get(resumedId).name, 'o nome é apresentado somente no cartão inferior da obra');
   assert.ok(snapshot.blocks.every((block) => block.ownerId === null && block.ownerName === ''));
   assert.equal(snapshot.blocks.length, 3);
   assert.equal(manager.getPublicState('C2TEST', resumedId).players.every((player) => !('plotId' in player)), true);

@@ -299,19 +299,50 @@
       <div class="world-frame" id="world-frame">
         <div class="world-canvas-host" id="world-canvas-host"></div>
         <div class="world-scene-label hidden" aria-hidden="true"><span></span> MUNDO DE CONSTRUÇÃO</div>
-        <div class="world-build-hud" aria-label="Informações da rodada">
-          <span class="world-hud-blocks" title="Blocos usados no seu terreno">▦ <strong id="world-block-count">0/2.000</strong></span>
-          <span class="world-hud-timer" data-game-timer title="Tempo restante"> <strong id="world-time-left">--:--</strong></span>
-        </div>
-        <div class="world-block-meter" role="progressbar" aria-label="Limite de blocos do seu terreno" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <span id="world-block-count-fill"></span>
-        </div>
-        <div class="world-tool-actions" aria-label="Ferramentas">
-          <button id="inventory-toggle" type="button" aria-label="Abrir inventário" title="Inventário (E)" aria-expanded="false" aria-controls="block-inventory-panel">▦</button>
-          <button id="undo-build-button" type="button" aria-label="Desfazer última ação" title="Desfazer (Ctrl+Z)" disabled>↶<small data-undo-count>0</small></button>
-          <button id="plot-color-toggle" type="button" aria-label="Personalizar cor do terreno" title="Cor do terreno" aria-expanded="false" aria-controls="plot-color-panel">◉</button>
-          <button id="plot-environment-toggle" type="button" aria-label="Personalizar clima e horário" title="Clima e horário" aria-expanded="false" aria-controls="plot-environment-panel">☼</button>
-          <button id="world-chat-toggle" type="button" data-chat-toggle aria-label="Abrir chat da sala" title="Chat da sala" aria-expanded="false" aria-controls="chat-panel-world">▤ <span>Chat</span></button>
+        <aside class="world-build-hud world-side-scoreboard" aria-label="Painel lateral da partida">
+          <header class="world-side-heading">
+            <span class="world-side-brand">VOXELBATTLE</span>
+            <strong>BUILD BATTLE</strong>
+            <small id="world-phase-label">AGUARDANDO</small>
+          </header>
+          <div class="world-hud-stat world-hud-theme">
+            <small>TEMA</small>
+            <strong id="world-hud-theme-name">Aguardando votação</strong>
+          </div>
+          <div class="world-hud-stat world-hud-players">
+            <small>JOGADORES</small>
+            <strong id="world-player-count">0/8</strong>
+          </div>
+          <div class="world-hud-stat world-hud-plot">
+            <small>SEU TERRENO</small>
+            <strong id="world-plot-name">Terreno</strong>
+          </div>
+          <div class="world-hud-stat world-hud-blocks">
+            <small>BLOCOS UTILIZADOS</small>
+            <strong id="world-block-count">0/2.000</strong>
+            <div class="world-block-meter" role="progressbar" aria-label="Limite de blocos do seu terreno" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="world-block-count-fill"></span>
+            </div>
+          </div>
+          <div class="world-side-divider"></div>
+          <div class="world-tool-actions" aria-label="Ferramentas da partida">
+            <button id="inventory-toggle" type="button" aria-label="Abrir inventário" title="Inventário (E)" aria-expanded="false" aria-controls="block-inventory-panel"><span>▦</span><b>Inventário</b><kbd>E</kbd></button>
+            <button id="undo-build-button" type="button" aria-label="Desfazer última ação" title="Desfazer (Ctrl+Z)" disabled><span>↶</span><b>Desfazer</b><small data-undo-count>0</small></button>
+            <button id="plot-color-toggle" type="button" aria-label="Personalizar cor do terreno" title="Alterar terreno" aria-expanded="false" aria-controls="plot-color-panel"><span>◩</span><b>Alterar piso</b></button>
+            <button id="plot-environment-toggle" type="button" aria-label="Personalizar clima e horário" title="Clima e horário" aria-expanded="false" aria-controls="plot-environment-panel"><span>☼</span><b>Clima e hora</b></button>
+            <button id="world-chat-toggle" type="button" data-chat-toggle aria-label="Abrir chat da sala" title="Chat da sala" aria-expanded="false" aria-controls="chat-panel-world"><span>▤</span><b>Chat da sala</b></button>
+          </div>
+          <div class="world-side-mode"><span> MODO </span><strong id="world-movement-mode">A PÉ</strong></div>
+        </aside>
+        <div class="world-timer-top" id="world-timer-top" aria-label="Cronômetro da partida">
+          <div class="world-timer-head">
+            <span id="world-timer-phase">TEMPO DE CONSTRUÇÃO</span>
+            <strong id="world-time-left" data-game-timer>--:--</strong>
+          </div>
+          <div class="world-timer-track" id="world-timer-progress-track" role="progressbar" aria-label="Progresso do tempo da fase" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span id="world-timer-progress-fill"></span>
+          </div>
+          <div class="world-timer-ends"><span>INÍCIO</span><span>FIM</span></div>
         </div>
         <aside class="room-chat-panel room-chat-world hidden" id="chat-panel-world" data-chat-panel aria-labelledby="chat-title-world">
           <header class="room-chat-heading">

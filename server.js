@@ -15,6 +15,7 @@ function createBuildBattleServer() {
   const httpServer = http.createServer(app);
   const io = new Server(httpServer, { serveClient: true });
   const roomManager = new RoomManager({ onGameStateChange: emitRoomState });
+  const lastEmittedPhaseByRoom = new Map();
 
   app.disable('x-powered-by');
   app.use(express.static(path.join(__dirname, 'public')));
@@ -24,7 +25,7 @@ function createBuildBattleServer() {
     response.json({
       ok: true,
       game: 'Voxel Build Battle',
-      localOnly: true,
+      lanAccess: true,
       activeRooms: roomManager.countRooms(),
     });
   });
@@ -35,7 +36,7 @@ function createBuildBattleServer() {
     response.setHeader('Cache-Control', 'no-store');
     response.json({
       ok: true,
-      localOnly: true,
+      lanAccess: true,
       listeningHost: HOST,
       port,
       addresses: getLocalNetworkAddresses(port),
@@ -225,7 +226,8 @@ function createBuildBattleServer() {
       const result = roomManager.placeBlock(roomCode, socket.id, payload);
       if (!result.ok) return reply(acknowledge, result);
 
-      io.to(roomCode).emit('build:block-placed', result.block);
+      // A construção é privada: cada cliente recebe somente o próprio bloco.
+      socket.emit('build:block-placed', result.block);
       reply(acknowledge, { ok: true, block: result.block, undoCount: result.undoCount });
     });
 
@@ -236,7 +238,7 @@ function createBuildBattleServer() {
       const result = roomManager.removeBlock(roomCode, socket.id, payload);
       if (!result.ok) return reply(acknowledge, result);
 
-      io.to(roomCode).emit('build:block-removed', result.block);
+      socket.emit('build:block-removed', result.block);
       reply(acknowledge, { ok: true, block: result.block, undoCount: result.undoCount });
     });
 
@@ -247,8 +249,8 @@ function createBuildBattleServer() {
       const result = roomManager.undoBuildAction(roomCode, socket.id);
       if (!result.ok) return reply(acknowledge, result);
 
-      if (result.action === 'remove') io.to(roomCode).emit('build:block-removed', result.block);
-      else io.to(roomCode).emit('build:block-placed', result.block);
+      if (result.action === 'remove') socket.emit('build:block-removed', result.block);
+      else socket.emit('build:block-placed', result.block);
       reply(acknowledge, { ok: true, undoCount: result.undoCount, action: result.action });
     });
 
@@ -270,9 +272,30 @@ function createBuildBattleServer() {
   });
 
   function emitRoomState(code) {
+    const publicState = roomManager.getPublicState(code);
+    if (!publicState) {
+      lastEmittedPhaseByRoom.delete(code);
+      emitRoomDirectory();
+      return;
+    }
+    const currentPhase = publicState.game?.phase;
+    const currentShowcaseKey = currentPhase === 'reviewing'
+      ? `review:${publicState.game.review?.id || publicState.game.reviewId}:${publicState.game.review?.index || 0}`
+      : currentPhase === 'results'
+        ? `results:${publicState.game.reviewId || publicState.game.voteRound}`
+        : currentPhase;
+    const previousShowcaseKey = lastEmittedPhaseByRoom.get(code);
+    const showcaseChanged = currentShowcaseKey !== previousShowcaseKey
+      && ['reviewing', 'results'].includes(currentPhase);
+    lastEmittedPhaseByRoom.set(code, currentShowcaseKey);
+
     for (const socketId of roomManager.getRoomPlayerIds(code)) {
       const state = roomManager.getPublicState(code, socketId);
       if (state) io.to(socketId).emit('room:state', state);
+      if (showcaseChanged) {
+        const buildState = roomManager.getBuildState(code, socketId);
+        if (buildState.ok) io.to(socketId).emit('build:snapshot', buildState.state);
+      }
     }
     emitRoomDirectory();
   }
@@ -289,6 +312,10 @@ function createBuildBattleServer() {
   }
 
   function emitRemovedBlocks(code, blocks) {
+    const state = roomManager.getPublicState(code);
+    // Durante a construção os blocos são privados por jogador. Só sincroniza
+    // remoções globais quando as obras já foram reveladas na apresentação.
+    if (!['reviewing', 'results'].includes(state?.game?.phase)) return;
     for (const block of blocks ?? []) io.to(code).emit('build:block-removed', block);
   }
 

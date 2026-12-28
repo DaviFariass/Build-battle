@@ -35,9 +35,17 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
   const undoButton = document.querySelector('#undo-build-button');
   const movementModeLabel = document.querySelector('#world-movement-mode');
   const worldPhaseLabel = document.querySelector('#world-phase-label');
+  const worldHudThemeName = document.querySelector('#world-hud-theme-name');
   const worldTimeLeft = document.querySelector('#world-time-left');
+  const worldTimerTop = document.querySelector('#world-timer-top');
+  const worldTimerPhase = document.querySelector('#world-timer-phase');
+  const worldTimerProgressFill = document.querySelector('#world-timer-progress-fill');
+  const worldTimerProgressTrack = document.querySelector('#world-timer-progress-track');
+  const worldPlayerCount = document.querySelector('#world-player-count');
   const buildFeedback = document.querySelector('#build-feedback');
   const plotNameLabel = document.querySelector('#world-plot-name');
+  const worldResultsWinner = document.querySelector('#world-results-winner');
+  const worldResultsDetail = document.querySelector('#world-results-detail');
   const lobbyFeedback = document.querySelector('#lobby-feedback');
 
   if (!lobbyView || !worldView || !enterButton || !exitButton || !canvasHost) return;
@@ -73,6 +81,12 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     } finally {
       enterButton.disabled = false;
       enterButton.textContent = originalLabel;
+    }
+  });
+
+  window.addEventListener('voxel:phase-transition', (event) => {
+    if (event.detail?.phase === 'reviewing' && worldView.classList.contains('hidden') && !enterButton.disabled) {
+      enterButton.click();
     }
   });
 
@@ -131,18 +145,18 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     canvasHost.replaceChildren(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const skyColor = new THREE.Color(0xd6e8df);
+    const skyColor = new THREE.Color(0xbfe6ff);
     scene.background = skyColor;
-    scene.fog = new THREE.Fog(0xc7dedb, 112, 205);
+    scene.fog = new THREE.Fog(0xcbe9fb, 132, 228);
 
-    // Céu em gradiente low-poly: mantém uma aparência voxel leve sem depender
-    // de imagens externas ou de um skybox pesado.
+    // Céu azul claro de dia, com horizonte limpo e topo um pouco mais azul.
+    // As cores evitam o tom acinzentado/esverdeado que escurecia a arena.
     const skyGeometry = new THREE.SphereGeometry(188, 36, 24);
     const skyPositions = skyGeometry.attributes.position;
     const skyVertexColors = new Float32Array(skyPositions.count * 3);
-    const skyHorizon = new THREE.Color(0xf1dfbd);
-    const skyMid = new THREE.Color(0xc6e4df);
-    const skyZenith = new THREE.Color(0x4e8db8);
+    const skyHorizon = new THREE.Color(0xf1faff);
+    const skyMid = new THREE.Color(0xc4e9ff);
+    const skyZenith = new THREE.Color(0x78bdf0);
     const skyVertexColor = new THREE.Color();
     for (let index = 0; index < skyPositions.count; index += 1) {
       const elevation = THREE.MathUtils.clamp(skyPositions.getY(index) / 188, 0, 1);
@@ -164,7 +178,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const camera = new THREE.PerspectiveCamera(73, 1, 0.1, 210);
     const ownPlotCenterX = (ownPlot.minX + ownPlot.maxX) / 2;
     const isNorthPlot = ownPlot.row === 'north';
-    const spawnZ = isNorthPlot ? ownPlot.maxZ + 1.9 : ownPlot.minZ - 1.9;
+    const ownPlotCenterZ = (ownPlot.minZ + ownPlot.maxZ) / 2;
+    const spawnZ = isNorthPlot ? ownPlotCenterZ + 7 : ownPlotCenterZ - 7;
     const ownPlayerSnapshot = buildState.players?.find((player) => player.id === socket.id);
     const initialFlightMode = ownPlayerSnapshot?.position?.flightMode === true;
     const initialYaw = Number.isFinite(ownPlayerSnapshot?.position?.yaw)
@@ -177,13 +192,14 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     );
     camera.rotation.order = 'YXZ';
 
-    const hemisphere = new THREE.HemisphereLight(0xe9f6ff, 0x65794f, 1.85);
+    const hemisphere = new THREE.HemisphereLight(0xf2faff, 0x8a9a76, 2.25);
     scene.add(hemisphere);
-    const ambientFill = new THREE.AmbientLight(0xffffff, 0.22);
+    const ambientFill = new THREE.AmbientLight(0xffffff, 0.48);
     scene.add(ambientFill);
 
     const sun = new THREE.DirectionalLight(0xffedcf, 2.25);
     sun.position.set(-55, 82, 36);
+    sun.intensity = 2.45;
     sun.castShadow = true;
     sun.shadow.mapSize.set(initialGraphicsProfile.shadowMapSize, initialGraphicsProfile.shadowMapSize);
     sun.shadow.camera.left = -72;
@@ -264,11 +280,24 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const fallbackPlotFloorColors = [0x75ad4e, 0x78bfa0, 0x5bbdc1, 0xd8bd55, 0x5798d1, 0xd98b4b, 0xd58eaf, 0x9674bd];
 
     function clearPlotVisuals() {
-      plotVisualObjects.forEach(({ object, geometry, material, texture }) => {
+      const disposedMaterials = new Set();
+      plotVisualObjects.forEach(({ object, geometry, material, texture, disposeTree }) => {
         if (object) scene.remove(object);
+        if (disposeTree && object) {
+          object.traverse((child) => {
+            child.geometry?.dispose?.();
+            const childMaterials = Array.isArray(child.material) ? child.material : [child.material];
+            childMaterials.filter(Boolean).forEach((item) => {
+              if (disposedMaterials.has(item)) return;
+              disposedMaterials.add(item);
+              item.map?.dispose?.();
+              item.dispose?.();
+            });
+          });
+        }
         geometry?.dispose?.();
         material?.map?.dispose?.();
-        material?.dispose?.();
+        if (material && !disposedMaterials.has(material)) { disposedMaterials.add(material); material?.dispose?.(); }
         if (texture && texture !== material?.map) texture.dispose?.();
       });
       plotVisualObjects.length = 0;
@@ -521,6 +550,238 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       }
     }
 
+    function addBuildBooth(plot) {
+      const width = plot.maxX - plot.minX;
+      const depth = plot.maxZ - plot.minZ;
+      const centerX = (plot.minX + plot.maxX) / 2;
+      const centerZ = (plot.minZ + plot.maxZ) / 2;
+      const wallHeight = (buildState.maxBuildHeight || 32) + 4;
+      const wallThickness = 0.8;
+      const group = new THREE.Group();
+      group.name = `cabine-privada-${plot.id}`;
+
+      // Textura procedural de madeira clara em pixel-art: não usa imagens
+      // externas e é descartada junto com os materiais da cabine.
+      const woodCanvas = document.createElement('canvas');
+      woodCanvas.width = 128;
+      woodCanvas.height = 128;
+      const woodContext = woodCanvas.getContext('2d');
+      if (woodContext) {
+        const plankColors = ['#c9955e', '#bd8953', '#d2a16b', '#c18c56', '#d0a06a', '#b9824b', '#c9955e', '#d5a875'];
+        plankColors.forEach((color, row) => {
+          const y = row * 16;
+          woodContext.fillStyle = color;
+          woodContext.fillRect(0, y, 128, 16);
+          woodContext.fillStyle = 'rgba(255,239,198,.18)';
+          woodContext.fillRect(0, y + 1, 128, 2);
+          woodContext.fillStyle = 'rgba(77,43,22,.34)';
+          woodContext.fillRect(0, y + 14, 128, 2);
+          for (let grain = 0; grain < 5; grain += 1) {
+            const gx = (grain * 29 + row * 13) % 116;
+            woodContext.fillStyle = grain % 2 ? 'rgba(92,55,30,.2)' : 'rgba(255,228,174,.22)';
+            woodContext.fillRect(gx, y + 5 + (grain % 3) * 2, 8 + (grain % 4) * 5, 1);
+          }
+          if (row === 1 || row === 5) {
+            woodContext.fillStyle = 'rgba(82,48,28,.34)';
+            woodContext.fillRect(28 + row * 3, y + 6, 8, 3);
+            woodContext.fillStyle = 'rgba(244,204,145,.42)';
+            woodContext.fillRect(30 + row * 3, y + 7, 4, 1);
+          }
+        });
+        for (let seam = 0; seam < 4; seam += 1) {
+          woodContext.fillStyle = 'rgba(82,49,27,.42)';
+          woodContext.fillRect(seam * 32, 0, 1, 128);
+          woodContext.fillStyle = 'rgba(255,231,184,.22)';
+          woodContext.fillRect(seam * 32 + 1, 0, 1, 128);
+        }
+      }
+      const woodTexture = new THREE.CanvasTexture(woodCanvas);
+      woodTexture.colorSpace = THREE.SRGBColorSpace;
+      woodTexture.wrapS = THREE.RepeatWrapping;
+      woodTexture.wrapT = THREE.RepeatWrapping;
+      woodTexture.repeat.set(2, 3);
+      woodTexture.magFilter = THREE.NearestFilter;
+      woodTexture.minFilter = THREE.NearestMipmapNearestFilter;
+      woodTexture.generateMipmaps = true;
+
+      const outer = new THREE.MeshStandardMaterial({ map: woodTexture, color: 0xd7aa75, roughness: 0.94 });
+      const inner = new THREE.MeshStandardMaterial({ map: woodTexture, color: 0xf0d4a9, roughness: 0.92, emissive: 0x4a2b14, emissiveIntensity: 0.045 });
+      const darkWood = new THREE.MeshStandardMaterial({ color: 0x71472b, roughness: 0.9 });
+      const trim = new THREE.MeshStandardMaterial({ color: 0xa96f3d, roughness: 0.82 });
+      const gold = new THREE.MeshStandardMaterial({ color: 0xe0b865, roughness: 0.58, metalness: 0.12 });
+      const stone = new THREE.MeshStandardMaterial({ color: 0xa6aaa2, roughness: 1 });
+      const roof = new THREE.MeshStandardMaterial({ map: woodTexture, color: 0xd6ae78, roughness: 0.96 });
+      const skyGlass = new THREE.MeshStandardMaterial({
+        color: 0xc4eaff,
+        emissive: 0x8bcfff,
+        emissiveIntensity: 0.28,
+        transparent: true,
+        opacity: 0.62,
+        roughness: 0.22,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const lanternFrame = new THREE.MeshStandardMaterial({ color: 0x775033, roughness: 0.76 });
+      const lanternGlow = new THREE.MeshStandardMaterial({
+        color: 0xffefbd,
+        emissive: 0xffc65c,
+        emissiveIntensity: 1.25,
+        roughness: 0.35,
+      });
+
+      const addPanel = (x, y, z, sx, sy, sz, material, castShadow = true) => {
+        const geometry = new THREE.BoxGeometry(sx, sy, sz);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = castShadow;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        return mesh;
+      };
+      const addPanelBatch = (panels, material, castShadow = true) => {
+        if (!panels.length) return null;
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const instances = new THREE.InstancedMesh(geometry, material, panels.length);
+        const dummy = new THREE.Object3D();
+        panels.forEach(({ x, y, z, sx, sy, sz }, index) => {
+          dummy.position.set(x, y, z);
+          dummy.scale.set(sx, sy, sz);
+          dummy.updateMatrix();
+          instances.setMatrixAt(index, dummy.matrix);
+        });
+        instances.instanceMatrix.needsUpdate = true;
+        instances.castShadow = castShadow;
+        instances.receiveShadow = true;
+        group.add(instances);
+        return instances;
+      };
+
+      const frontZ = plot.minZ + wallThickness / 2;
+      const backZ = plot.maxZ - wallThickness / 2;
+      const leftX = plot.minX + wallThickness / 2;
+      const rightX = plot.maxX - wallThickness / 2;
+
+      // Estrutura principal em madeira clara, com a base em pedra clara.
+      // As paredes e o teto fecham a cabine sem expor a construção dos vizinhos.
+      addPanel(centerX, wallHeight / 2, frontZ, width, wallHeight, wallThickness, outer);
+      addPanel(centerX, wallHeight / 2, backZ, width, wallHeight, wallThickness, outer);
+      addPanel(leftX, wallHeight / 2, centerZ, wallThickness, wallHeight, depth, outer);
+      addPanel(rightX, wallHeight / 2, centerZ, wallThickness, wallHeight, depth, outer);
+      addPanel(centerX, 0.75, frontZ, width + 0.08, 1.5, wallThickness + 0.04, stone, false);
+      addPanel(centerX, 0.75, backZ, width + 0.08, 1.5, wallThickness + 0.04, stone, false);
+      addPanel(leftX, 0.75, centerZ, wallThickness + 0.04, 1.5, depth + 0.08, stone, false);
+      addPanel(rightX, 0.75, centerZ, wallThickness + 0.04, 1.5, depth + 0.08, stone, false);
+
+      // Revestimento interno com painéis verticais e frisos de madeira.
+      const panelInset = wallThickness / 2 + 0.035;
+      addPanel(centerX, wallHeight / 2 + 0.65, plot.minZ + panelInset, width - 0.22, wallHeight - 2.3, 0.075, inner, false);
+      addPanel(centerX, wallHeight / 2 + 0.65, plot.maxZ - panelInset, width - 0.22, wallHeight - 2.3, 0.075, inner, false);
+      addPanel(plot.minX + panelInset, wallHeight / 2 + 0.65, centerZ, 0.075, wallHeight - 2.3, depth - 0.22, inner, false);
+      addPanel(plot.maxX - panelInset, wallHeight / 2 + 0.65, centerZ, 0.075, wallHeight - 2.3, depth - 0.22, inner, false);
+
+      // Vigas verticais em intervalos regulares, como uma construção medieval
+      // de madeira trabalhada, com painéis emoldurados entre elas.
+      const beamWidth = 0.34;
+      const beamDepth = 0.34;
+      const beamY = wallHeight / 2;
+      const beamHeight = wallHeight - 0.25;
+      const beamInset = wallThickness / 2 + 0.2;
+      const beamStep = 6.7;
+      const beamPanels = [];
+      for (let x = plot.minX + 1.4; x <= plot.maxX - 1.4; x += beamStep) {
+        beamPanels.push({ x, y: beamY, z: plot.minZ + beamInset, sx: beamWidth, sy: beamHeight, sz: beamDepth });
+        beamPanels.push({ x, y: beamY, z: plot.maxZ - beamInset, sx: beamWidth, sy: beamHeight, sz: beamDepth });
+      }
+      for (let z = plot.minZ + 1.4; z <= plot.maxZ - 1.4; z += beamStep) {
+        beamPanels.push({ x: plot.minX + beamInset, y: beamY, z, sx: beamDepth, sy: beamHeight, sz: beamWidth });
+        beamPanels.push({ x: plot.maxX - beamInset, y: beamY, z, sx: beamDepth, sy: beamHeight, sz: beamWidth });
+      }
+      addPanelBatch(beamPanels, darkWood);
+
+      const trimPanels = [];
+      const goldPanels = [];
+      [2.05, 4.25, wallHeight - 1.05].forEach((height, index) => {
+        const target = index === 1 ? goldPanels : trimPanels;
+        const thickness = index === 1 ? 0.14 : 0.2;
+        target.push(
+          { x: centerX, y: height, z: plot.minZ + beamInset, sx: width - 0.55, sy: thickness, sz: 0.42 },
+          { x: centerX, y: height, z: plot.maxZ - beamInset, sx: width - 0.55, sy: thickness, sz: 0.42 },
+          { x: plot.minX + beamInset, y: height, z: centerZ, sx: 0.42, sy: thickness, sz: depth - 0.55 },
+          { x: plot.maxX - beamInset, y: height, z: centerZ, sx: 0.42, sy: thickness, sz: depth - 0.55 },
+        );
+      });
+
+      // Molduras retangulares: agrupadas em InstancedMesh para manter o
+      // acabamento detalhado sem criar centenas de objetos individuais.
+      const panelHeights = [7.4, 17.7, 28];
+      panelHeights.forEach((height, index) => {
+        const target = index % 2 ? goldPanels : trimPanels;
+        [frontZ + 0.28, backZ - 0.28].forEach((z) => {
+          target.push(
+            { x: centerX, y: height, z, sx: 2.8, sy: 0.12, sz: 0.12 },
+            { x: centerX, y: height + 2.4, z, sx: 2.8, sy: 0.12, sz: 0.12 },
+            { x: centerX - 1.34, y: height + 1.2, z, sx: 0.12, sy: 2.4, sz: 0.12 },
+            { x: centerX + 1.34, y: height + 1.2, z, sx: 0.12, sy: 2.4, sz: 0.12 },
+          );
+        });
+        [leftX + 0.28, rightX - 0.28].forEach((x) => {
+          target.push(
+            { x, y: height, z: centerZ, sx: 0.12, sy: 0.12, sz: 2.8 },
+            { x, y: height + 2.4, z: centerZ, sx: 0.12, sy: 0.12, sz: 2.8 },
+            { x, y: height + 1.2, z: centerZ - 1.34, sx: 0.12, sy: 2.4, sz: 0.12 },
+            { x, y: height + 1.2, z: centerZ + 1.34, sx: 0.12, sy: 2.4, sz: 0.12 },
+          );
+        });
+      });
+      addPanelBatch(trimPanels, trim, false);
+      addPanelBatch(goldPanels, gold, false);
+
+      // Lanternas em blocos com núcleo luminoso, também instanciadas.
+      const lanternPositions = [
+        [centerX - 7.2, 5.2, frontZ + 0.38], [centerX + 7.2, 5.2, frontZ + 0.38],
+        [centerX - 7.2, 5.2, backZ - 0.38], [centerX + 7.2, 5.2, backZ - 0.38],
+      ];
+      const lanternFrames = [];
+      const lanternGlows = [];
+      const lanternCaps = [];
+      lanternPositions.forEach(([x, y, z]) => {
+        lanternFrames.push({ x, y, z, sx: 0.68, sy: 0.92, sz: 0.55 });
+        lanternGlows.push({ x, y, z: z + (z < centerZ ? 0.29 : -0.29), sx: 0.38, sy: 0.58, sz: 0.08 });
+        lanternCaps.push(
+          { x, y: y + 0.56, z, sx: 0.9, sy: 0.12, sz: 0.72 },
+          { x, y: y - 0.56, z, sx: 0.9, sy: 0.12, sz: 0.72 },
+        );
+      });
+      addPanelBatch(lanternFrames, lanternFrame, false);
+      addPanelBatch(lanternGlows, lanternGlow, false);
+      addPanelBatch(lanternCaps, gold, false);
+
+      // Teto claro em madeira com claraboia central azulada: continua fechado
+      // para os vizinhos, mas deixa a cabine iluminada pela luz do céu.
+      const roofY = wallHeight + 0.28;
+      const roofBand = 3.5;
+      addPanel(centerX, roofY, centerZ - depth / 2 + roofBand / 2, width + 0.5, 0.58, roofBand, roof);
+      addPanel(centerX, roofY, centerZ + depth / 2 - roofBand / 2, width + 0.5, 0.58, roofBand, roof);
+      addPanel(centerX - width / 2 + roofBand / 2, roofY, centerZ, roofBand, 0.58, depth - roofBand * 2, roof);
+      addPanel(centerX + width / 2 - roofBand / 2, roofY, centerZ, roofBand, 0.58, depth - roofBand * 2, roof);
+      addPanel(centerX, wallHeight + 0.02, centerZ, width - roofBand * 2, 0.1, depth - roofBand * 2, skyGlass, false);
+      addPanel(centerX, wallHeight - 0.25, centerZ, width - 5, 0.22, 0.34, gold, false);
+      addPanel(centerX, wallHeight - 0.25, centerZ, 0.34, 0.22, depth - 5, gold, false);
+
+      // Apenas a cabine atualmente visível recebe a luz dinâmica; as demais
+      // usam o brilho das lanternas, evitando multiplicar fontes na arena.
+      if (plot.id === buildState.ownPlotId || plot.id === gameState?.review?.plotId) {
+        const interiorLight = new THREE.PointLight(0xffedcf, 34, 54, 2);
+        interiorLight.position.set(centerX, wallHeight * 0.52, centerZ);
+        interiorLight.castShadow = false;
+        group.add(interiorLight);
+      }
+
+      scene.add(group);
+      plotVisualObjects.push({ object: group, disposeTree: true });
+    }
+
     function addPlotVisuals(plots) {
       clearPlotVisuals();
       plots.forEach((plot) => {
@@ -529,8 +790,9 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         const centerX = (plot.minX + plot.maxX) / 2;
         const centerZ = (plot.minZ + plot.maxZ) / 2;
         const isReviewing = gameState?.phase === 'reviewing';
+        const isShowcasing = isReviewing || gameState?.phase === 'results';
         const isReviewTarget = isReviewing && gameState?.review?.plotId === plot.id;
-        const isMine = !isReviewing && plot.id === buildState.ownPlotId;
+        const isMine = !isShowcasing && plot.id === buildState.ownPlotId;
         const isOccupied = Boolean(plot.ownerId);
         const floorGeometry = new THREE.PlaneGeometry(width, depth);
         const floorColor = typeof plot.floorColor === 'string'
@@ -553,6 +815,9 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         scene.add(floor);
         plotVisualObjects.push({ object: floor, geometry: floorGeometry, material: floorMaterial });
         addPlotEnvironmentVisuals(plot, centerX, centerZ, width, depth);
+        const shouldKeepBoothClosed = ['theme-voting', 'theme-selected', 'build-countdown', 'building', 'build-ended'].includes(gameState?.phase)
+          || (gameState?.phase === 'reviewing' && !isReviewTarget);
+        if (shouldKeepBoothClosed) addBuildBooth(plot);
 
         const borderColor = isReviewing
           ? (isReviewTarget ? 0xffd166 : 0x74847c)
@@ -578,7 +843,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         // O material das quatro bordas é compartilhado e descartado uma única vez.
         plotVisualObjects.push({ object: null, material: borderMaterial });
 
-        if (!isReviewing) {
+        if (!isShowcasing) {
         const labelCanvas = document.createElement('canvas');
         labelCanvas.width = 512;
         labelCanvas.height = 128;
@@ -599,7 +864,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
           context.fillText(firstLine.slice(0, 20), 256, 47);
           context.fillStyle = '#c7d7c0';
           context.font = 'bold 22px Arial';
-          context.fillText(isReviewing ? 'AVALIAÇÃO ANÔNIMA' : plot.label.toUpperCase(), 256, 91);
+          context.fillText(isReviewing ? 'OBRA EM VISITAÇÃO' : plot.label.toUpperCase(), 256, 91);
         }
         const texture = new THREE.CanvasTexture(labelCanvas);
         texture.colorSpace = THREE.SRGBColorSpace;
@@ -851,8 +1116,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     addPlotVisuals(buildState.plots);
     if (plotNameLabel) plotNameLabel.textContent = ownPlot.label;
 
-    // Avatares voxel dos demais participantes. A identidade/posição é ocultada
-    // durante a revisão para manter o caráter anônimo da avaliação.
+    // Avatares voxel dos demais participantes. A revisão mostra a obra e o nome
+    // do autor na faixa inferior, mas não revela a associação entre blocos e dono.
     const remoteAvatars = new Map();
     const avatarPalette = [0x4f8fc7, 0x9b6bc2, 0xd18b4c, 0x4c9b78, 0xc45d64, 0xb3a34c, 0x6586b5, 0x9a8068];
 
@@ -974,7 +1239,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     }
 
     function applyPlayersSnapshot(players) {
-      const visible = ['build-countdown', 'building'].includes(gameState?.phase);
+      const visible = ['build-countdown', 'building', 'reviewing', 'results'].includes(gameState?.phase);
       const incoming = visible && Array.isArray(players) ? players : [];
       const seen = new Set();
       incoming.forEach((player) => {
@@ -1249,6 +1514,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
 
     function updateGameHud() {
       const phase = gameState?.phase || 'theme-voting';
+      const now = Date.now();
       if (phase !== 'building' && inventoryPanel && !inventoryPanel.classList.contains('hidden')) {
         setInventoryOpen(false);
       }
@@ -1257,26 +1523,83 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         setPlotColorPanelOpen(false);
       }
       const labels = {
-        'theme-voting': 'VOTAÇÃO',
+        'theme-voting': 'VOTANDO TEMA',
         'theme-selected': 'TEMA DEFINIDO',
         'build-countdown': 'PREPARE-SE',
         building: 'CONSTRUINDO',
-        'build-ended': 'ENCERRADO',
-        reviewing: 'AVALIANDO',
-        results: 'RESULTADO',
+        'build-ended': 'TEMPO ENCERRADO',
+        reviewing: 'VISITAÇÃO',
+        results: 'VENCEDOR',
       };
       if (worldPhaseLabel) worldPhaseLabel.textContent = labels[phase] || 'AGUARDANDO';
+      if (worldHudThemeName) {
+        worldHudThemeName.textContent = gameState?.selectedTheme?.name
+          || (phase === 'theme-voting' ? 'Escolhendo tema' : 'Tema da rodada');
+      }
+      if (worldPlayerCount) {
+        const current = Number.isFinite(gameState?.playerCount) ? gameState.playerCount : (buildState.players?.length || 0);
+        const total = Number.isFinite(gameState?.totalPlayerCount) ? gameState.totalPlayerCount : 8;
+        worldPlayerCount.textContent = `${current}/${total}`;
+      }
+      const ownPlot = buildState.plots.find((plot) => plot.id === buildState.ownPlotId);
+      if (ownPlot && plotNameLabel) plotNameLabel.textContent = ownPlot.label;
+      if (phase === 'results') {
+        const winner = gameState.results?.find((entry) => entry.submittedBuild && entry.votesReceived > 0);
+        if (worldResultsWinner) worldResultsWinner.textContent = winner ? `🏆 ${winner.playerName}` : 'Rodada sem vencedor';
+        if (worldResultsDetail) {
+          worldResultsDetail.textContent = winner
+            ? `Construção campeã · ${winner.votesReceived} voto(s) · média ${winner.averageScore}/18. A obra está aberta para visitação; caminhe ao redor dela e comemore com os outros jogadores.`
+            : 'Nenhuma construção recebeu avaliações suficientes para definir um vencedor nesta rodada.';
+        }
+      }
 
       let deadline = null;
-      if (phase === 'theme-selected') deadline = gameState.resultEndsAt;
-      else if (phase === 'build-countdown') deadline = gameState.countdownEndsAt;
-      else if (phase === 'building') deadline = gameState.buildEndsAt;
-      else if (phase === 'reviewing') deadline = gameState.review?.endsAt;
+      let progressStart = null;
+      let progressEnd = null;
+      let timerCaption = phase === 'theme-voting' ? 'VOTAÇÃO DE TEMA' : 'TEMPO DE CONSTRUÇÃO';
+      if (phase === 'theme-selected') {
+        deadline = gameState.resultEndsAt;
+        progressEnd = deadline;
+        progressStart = Number(deadline) - 3_000;
+        timerCaption = 'A CONSTRUÇÃO COMEÇA EM';
+      } else if (phase === 'build-countdown') {
+        deadline = gameState.countdownEndsAt;
+        progressEnd = deadline;
+        progressStart = Number(deadline) - 5_000;
+        timerCaption = 'PREPARAÇÃO';
+      } else if (phase === 'building') {
+        deadline = gameState.buildEndsAt;
+        progressStart = gameState.buildStartedAt;
+        progressEnd = deadline;
+        timerCaption = 'TEMPO DE CONSTRUÇÃO';
+      } else if (phase === 'build-ended') {
+        timerCaption = 'TEMPO ENCERRADO';
+      } else if (phase === 'reviewing') {
+        deadline = gameState.review?.endsAt;
+        progressStart = gameState.review?.startedAt;
+        progressEnd = gameState.review?.endsAt;
+        timerCaption = `VISITAÇÃO ${gameState.review?.index || ''}/${gameState.review?.total || ''}`;
+      }
 
       if (worldTimeLeft) {
         worldTimeLeft.textContent = deadline
-          ? formatGameClock(deadline - Date.now())
+          ? formatGameClock(deadline - now)
           : (phase === 'build-ended' || phase === 'results' ? '00:00' : '--:--');
+      }
+      if (worldTimerPhase) worldTimerPhase.textContent = timerCaption;
+      if (worldTimerTop) {
+        worldTimerTop.classList.toggle('is-idle', !deadline);
+        worldTimerTop.classList.toggle('is-final-seconds', Boolean(deadline && deadline - now <= 30_000));
+      }
+      if (worldTimerProgressFill && worldTimerProgressTrack) {
+        const hasProgressRange = progressStart !== null && progressEnd !== null
+          && Number.isFinite(Number(progressStart)) && Number.isFinite(Number(progressEnd));
+        const duration = hasProgressRange ? Math.max(1, Number(progressEnd) - Number(progressStart)) : 1;
+        const progress = hasProgressRange
+          ? Math.max(0, Math.min(100, ((now - Number(progressStart)) / duration) * 100))
+          : 0;
+        worldTimerProgressFill.style.width = `${progress}%`;
+        worldTimerProgressTrack.setAttribute('aria-valuenow', String(Math.round(progress)));
       }
 
       worldFrame.classList.toggle('is-build-locked', !isBuildPhaseActive());
@@ -1302,11 +1625,11 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
           if (buildFeedback) buildFeedback.textContent = 'Tempo encerrado! A colocação e remoção de blocos foram bloqueadas.';
           if (statusLabel) statusLabel.textContent = 'Tempo encerrado · preparando apresentação.';
         } else if (phase === 'reviewing') {
-          if (buildFeedback) buildFeedback.textContent = 'Apresentação anônima: observe a construção destacada e avalie pelo painel.';
-          if (statusLabel) statusLabel.textContent = 'Apresentação das construções · avaliação anônima.';
+          if (buildFeedback) buildFeedback.textContent = 'Visite a construção destacada e avalie pelo painel inferior.';
+          if (statusLabel) statusLabel.textContent = 'Visitação das construções · nome e votação na faixa inferior.';
         } else if (phase === 'results') {
-          if (buildFeedback) buildFeedback.textContent = 'Avaliações encerradas. Volte ao lobby para conferir o pódio.';
-          if (statusLabel) statusLabel.textContent = 'Resultado da rodada disponível no lobby.';
+          if (buildFeedback) buildFeedback.textContent = 'Avaliações encerradas. A obra vencedora está aberta para visitação.';
+          if (statusLabel) statusLabel.textContent = 'Resultado da rodada · explore a construção campeã.';
         } else if (phase === 'build-countdown') {
           if (buildFeedback) buildFeedback.textContent = `Prepare-se! A construção começa em ${worldTimeLeft?.textContent || '00:05'}.`;
           if (statusLabel) statusLabel.textContent = 'Prepare-se para construir.';
@@ -1331,15 +1654,20 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       gameState = event.detail;
       updateGameHud();
       renderPlotEnvironmentOptions();
-      applyPlayersSnapshot(window.voxelBuildBattle?.currentRoom?.players || buildState.players || []);
+      const snapshotPlayers = ['reviewing', 'results'].includes(gameState.phase)
+        ? buildState.players
+        : (window.voxelBuildBattle?.currentRoom?.players || buildState.players || []);
+      applyPlayersSnapshot(snapshotPlayers);
       if (gameState.phase === 'reviewing' && gameState.review) {
         const reviewKey = `${gameState.review.id}:${gameState.review.index}`;
         if (reviewKey !== lastFocusedReviewKey) focusReviewPlot(gameState.review);
-      } else if (previousPhase === 'reviewing') {
+      } else if (gameState.phase === 'results') {
+        addPlotVisuals(buildState.plots);
+      } else if (previousPhase === 'reviewing' || previousPhase === 'results') {
         lastFocusedReviewKey = null;
         reviewMovementBounds = null;
         clearReviewBackdrop();
-        if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+        clearWinnerFireworks();
         addPlotVisuals(buildState.plots);
       }
     }
@@ -1349,7 +1677,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const playerEyeHeight = 1.7;
     const playerBodyHeight = 1.8;
     const playerRadius = 0.28;
-    const maxFlightHeight = Math.max(36, maxBuildHeight + playerEyeHeight + 4);
+    const maxBuildFlightHeight = maxBuildHeight + 1.25;
+    const maxShowcaseFlightHeight = maxBuildHeight + 8;
     const collisionEpsilon = 0.001;
     const gravity = 22;
     const jumpImpulse = 7.2;
@@ -1428,12 +1757,31 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       return landingHeight;
     }
 
+    function getActiveMovementPlot() {
+      if (['build-countdown', 'building'].includes(gameState?.phase)) return ownPlot;
+      if (gameState?.phase === 'reviewing') {
+        return buildState.plots.find((plot) => plot.id === gameState.review?.plotId) || null;
+      }
+      if (gameState?.phase === 'results') {
+        const winner = gameState.results?.find((entry) => entry.submittedBuild && entry.votesReceived > 0);
+        return buildState.plots.find((plot) => plot.id === winner?.plotId) || ownPlot;
+      }
+      return null;
+    }
+
     function movePlayerHorizontally(axis, amount) {
       if (!amount) return true;
       const nextPosition = camera.position.clone();
       nextPosition[axis] += amount;
-      nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, arenaBounds.minX + 1, arenaBounds.maxX - 1);
-      nextPosition.z = THREE.MathUtils.clamp(nextPosition.z, arenaBounds.minZ + 1, arenaBounds.maxZ - 1);
+      const activePlot = getActiveMovementPlot();
+      const margin = 0.65;
+      if (activePlot) {
+        nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, activePlot.minX + margin, activePlot.maxX - margin);
+        nextPosition.z = THREE.MathUtils.clamp(nextPosition.z, activePlot.minZ + margin, activePlot.maxZ - margin);
+      } else {
+        nextPosition.x = THREE.MathUtils.clamp(nextPosition.x, arenaBounds.minX + 1, arenaBounds.maxX - 1);
+        nextPosition.z = THREE.MathUtils.clamp(nextPosition.z, arenaBounds.minZ + 1, arenaBounds.maxZ - 1);
+      }
       if (collidesWithPlacedBlocks(nextPosition)) return false;
       camera.position[axis] = nextPosition[axis];
       return true;
@@ -1455,8 +1803,11 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         camera.position.y = playerEyeHeight;
         return { moved: false, grounded: true };
       }
-      if (nextY > maxFlightHeight) {
-        camera.position.y = maxFlightHeight;
+      const flightCeiling = ['build-countdown', 'building'].includes(gameState?.phase)
+        ? maxBuildFlightHeight
+        : maxShowcaseFlightHeight;
+      if (nextY > flightCeiling) {
+        camera.position.y = flightCeiling;
         return { moved: false, grounded: false };
       }
 
@@ -1708,7 +2059,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     }
 
     function onRemotePlayerMove(player) {
-      if (gameState?.phase === 'building' || gameState?.phase === 'build-countdown') upsertRemoteAvatar(player);
+      if (['building', 'build-countdown', 'reviewing', 'results'].includes(gameState?.phase)) upsertRemoteAvatar(player);
     }
 
     function onBuildSnapshot(snapshot) {
@@ -1728,7 +2079,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       renderPlotColorOptions();
       renderPlotEnvironmentOptions();
       const ownPlayer = buildState.players.find((player) => player.id === socket.id);
-      if (ownPlayer?.position) {
+      if (ownPlayer?.position && gameState?.phase !== 'reviewing') {
         camera.position.set(ownPlayer.position.x, ownPlayer.position.y, ownPlayer.position.z);
         yaw = ownPlayer.position.yaw;
         camera.rotation.set(pitch, yaw, 0, 'YXZ');
@@ -1736,6 +2087,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       applyPlayersSnapshot(buildState.players);
       updateGameHud();
       if (gameState?.phase === 'reviewing' && gameState.review) focusReviewPlot(gameState.review);
+      else if (gameState?.phase === 'results') focusWinnerPlot();
       if (buildFeedback) buildFeedback.textContent = 'Estado da sala restaurado após reconexão.';
     }
 
@@ -2214,6 +2566,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     const keys = new Set();
     let yaw = initialYaw;
     let pitch = -0.035;
+    let showcaseDragLook = false;
+    let lastShowcasePointer = { x: 0, y: 0 };
     let lastMovementBroadcastAt = 0;
     let lastMovementBroadcast = null;
     let lastFocusedReviewKey = null;
@@ -2225,7 +2579,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     }
 
     function broadcastPlayerPosition(now) {
-      if (!socket.connected || !['build-countdown', 'building'].includes(gameState?.phase)) return;
+      if (!socket.connected || !['build-countdown', 'building', 'reviewing', 'results'].includes(gameState?.phase)) return;
       if (now - lastMovementBroadcastAt < 55) return;
       const current = {
         x: camera.position.x,
@@ -2250,22 +2604,165 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       if (!plot) return;
       if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
       const centerX = (plot.minX + plot.maxX) / 2;
+      const centerZ = (plot.minZ + plot.maxZ) / 2;
       const north = plot.row === 'north';
       reviewMovementBounds = {
-        minX: plot.minX - 5.5,
-        maxX: plot.maxX + 5.5,
-        minZ: plot.minZ - 5.5,
-        maxZ: plot.maxZ + 5.5,
+        minX: plot.minX + 0.65,
+        maxX: plot.maxX - 0.65,
+        minZ: plot.minZ + 0.65,
+        maxZ: plot.maxZ - 0.65,
       };
+      const ownPlayer = buildState.players.find((player) => player.id === socket.id);
+      const targetPosition = ownPlayer?.position
+        ? new THREE.Vector3(ownPlayer.position.x, ownPlayer.position.y, ownPlayer.position.z)
+        : new THREE.Vector3(centerX, 2.9, north ? plot.maxZ - 3.2 : plot.minZ + 3.2);
+      const targetYaw = ownPlayer?.position?.yaw ?? (north ? 0 : Math.PI);
       reviewCameraTransition = {
-        position: new THREE.Vector3(centerX, 2.9, north ? plot.maxZ + 4.8 : plot.minZ - 4.8),
-        yaw: north ? 0 : Math.PI,
-        pitch: -0.16,
+        position: targetPosition,
+        yaw: targetYaw,
+        pitch: -0.12,
       };
       lastFocusedReviewKey = `${review.id}:${review.index}`;
       addPlotVisuals(buildState.plots);
       addReviewBackdrop(plot);
-      if (statusLabel) statusLabel.textContent = `Construção ${review.index} de ${review.total} · clique no cenário para inspecionar; pressione ESC para votar.`;
+      clearWinnerFireworks();
+      if (statusLabel) statusLabel.textContent = `OBRA DE ${review.playerName || 'JOGADOR'} · WASD para circular · 1–7 para votar · ESC libera o cursor.`;
+    }
+
+    function getWinnerEntry() {
+      return gameState?.results?.find((entry) => entry.submittedBuild && entry.votesReceived > 0) || null;
+    }
+
+    function focusWinnerPlot() {
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+      const winner = getWinnerEntry();
+      const plot = buildState.plots.find((item) => item.id === winner?.plotId);
+      if (!plot) {
+        reviewMovementBounds = null;
+        clearWinnerFireworks();
+        clearReviewBackdrop();
+        addPlotVisuals(buildState.plots);
+        return;
+      }
+      reviewMovementBounds = {
+        minX: plot.minX + 0.65,
+        maxX: plot.maxX - 0.65,
+        minZ: plot.minZ + 0.65,
+        maxZ: plot.maxZ - 0.65,
+      };
+      const ownPlayer = buildState.players.find((player) => player.id === socket.id);
+      if (ownPlayer?.position) {
+        camera.position.set(ownPlayer.position.x, ownPlayer.position.y, ownPlayer.position.z);
+        yaw = ownPlayer.position.yaw;
+        pitch = -0.12;
+      } else {
+        camera.position.set((plot.minX + plot.maxX) / 2, 2.7, plot.maxZ - 3);
+        yaw = plot.row === 'north' ? 0 : Math.PI;
+      }
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      reviewCameraTransition = null;
+      addPlotVisuals(buildState.plots);
+      addReviewBackdrop(plot);
+      createWinnerFireworks(plot);
+      if (statusLabel) statusLabel.textContent = `🏆 ${winner.playerName} · obra campeã aberta para visitação · WASD para circular.`;
+    }
+
+    let winnerFireworks = [];
+    let fireworksRoundKey = null;
+    let nextFireworkAt = 0;
+
+    function clearWinnerFireworks() {
+      winnerFireworks.forEach((system) => {
+        scene.remove(system.points);
+        system.geometry.dispose();
+        system.material.dispose();
+      });
+      winnerFireworks = [];
+      fireworksRoundKey = null;
+      nextFireworkAt = 0;
+    }
+
+    function spawnFireworkBurst(origin) {
+      const count = 38;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const velocities = [];
+      const color = new THREE.Color();
+      for (let index = 0; index < count; index += 1) {
+        positions[index * 3] = origin.x;
+        positions[index * 3 + 1] = origin.y;
+        positions[index * 3 + 2] = origin.z;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const speed = 3.1 + Math.random() * 4.8;
+        velocities.push(new THREE.Vector3(
+          Math.sin(phi) * Math.cos(theta) * speed,
+          Math.abs(Math.cos(phi)) * speed + 1.6,
+          Math.sin(phi) * Math.sin(theta) * speed,
+        ));
+        color.setHSL(Math.random(), 0.86, 0.62);
+        color.toArray(colors, index * 3);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const material = new THREE.PointsMaterial({ size: 0.72, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 1, depthWrite: false });
+      const points = new THREE.Points(geometry, material);
+      points.frustumCulled = false;
+      scene.add(points);
+      winnerFireworks.push({ points, geometry, material, origin: origin.clone(), velocities, age: 0, duration: 2.45 });
+    }
+
+    function createWinnerFireworks(plot) {
+      const winner = getWinnerEntry();
+      const roundKey = `${gameState?.reviewId || gameState?.voteRound || 'round'}:${winner?.playerId || 'none'}`;
+      if (!winner || fireworksRoundKey === roundKey) return;
+      clearWinnerFireworks();
+      fireworksRoundKey = roundKey;
+      const topBlock = [...placedBlocks.values()].reduce((highest, record) => Math.max(highest, record.cell.y + 1), 0);
+      const topY = Math.max(3.2, topBlock + 3.1);
+      const centerX = (plot.minX + plot.maxX) / 2;
+      const centerZ = (plot.minZ + plot.maxZ) / 2;
+      const offsets = [[-4.5, -3.5], [4.2, -2.8], [0, 4.4]];
+      offsets.forEach(([offsetX, offsetZ], index) => {
+        spawnFireworkBurst(new THREE.Vector3(centerX + offsetX, topY + index * 1.15, centerZ + offsetZ));
+      });
+      nextFireworkAt = performance.now() + 1150;
+    }
+
+    function updateWinnerFireworks(delta, now) {
+      if (gameState?.phase !== 'results' || !getWinnerEntry()) return;
+      if (winnerFireworks.length < 4 && now >= nextFireworkAt) {
+        const winner = getWinnerEntry();
+        const plot = buildState.plots.find((item) => item.id === winner?.plotId);
+        if (plot) {
+          const topBlock = [...placedBlocks.values()].reduce((highest, record) => Math.max(highest, record.cell.y + 1), 0);
+          const centerX = (plot.minX + plot.maxX) / 2;
+          const centerZ = (plot.minZ + plot.maxZ) / 2;
+          spawnFireworkBurst(new THREE.Vector3(centerX + (Math.random() - 0.5) * 9, Math.max(4, topBlock + 3 + Math.random() * 3), centerZ + (Math.random() - 0.5) * 9));
+        }
+        nextFireworkAt = now + 1250;
+      }
+      winnerFireworks = winnerFireworks.filter((system) => {
+        system.age += delta;
+        const age = system.age;
+        const position = system.geometry.attributes.position;
+        system.velocities.forEach((velocity, index) => {
+          const offset = index * 3;
+          position.array[offset] = system.origin.x + velocity.x * age;
+          position.array[offset + 1] = system.origin.y + velocity.y * age - 3.8 * age * age;
+          position.array[offset + 2] = system.origin.z + velocity.z * age;
+        });
+        position.needsUpdate = true;
+        system.material.opacity = Math.max(0, 1 - age / system.duration);
+        if (age >= system.duration) {
+          scene.remove(system.points);
+          system.geometry.dispose();
+          system.material.dispose();
+          return false;
+        }
+        return true;
+      });
     }
 
     if (gameState?.phase === 'reviewing' && gameState.review) focusReviewPlot(gameState.review);
@@ -2331,6 +2828,11 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         setPlotEnvironmentPanelOpen(false);
         return;
       }
+      if (gameState?.phase === 'reviewing' && /^[1-7]$/.test(key)) {
+        const voteScores = [1, 2, 4, 7, 10, 14, 18];
+        window.dispatchEvent(new CustomEvent('voxel:review-vote-hotkey', { detail: { score: voteScores[Number(key) - 1] } }));
+        return;
+      }
       if (gameState?.phase === 'reviewing' && ((event.ctrlKey || event.metaKey) && key === 'z')) return;
       if ((event.ctrlKey || event.metaKey) && key === 'z') {
         event.preventDefault();
@@ -2370,20 +2872,37 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     function onKeyUp(event) { keys.delete(event.key.toLowerCase()); }
     function clearKeys() { keys.clear(); lastSpaceTapAt = 0; }
     function onMouseMove(event) {
-      if (document.pointerLockElement !== renderer.domElement) return;
-      yaw -= event.movementX * 0.0022;
-      pitch -= event.movementY * 0.0022;
+      let movementX = 0;
+      let movementY = 0;
+      if (document.pointerLockElement === renderer.domElement) {
+        movementX = event.movementX;
+        movementY = event.movementY;
+      } else if (showcaseDragLook && ['reviewing', 'results'].includes(gameState?.phase)) {
+        movementX = event.clientX - lastShowcasePointer.x;
+        movementY = event.clientY - lastShowcasePointer.y;
+        lastShowcasePointer = { x: event.clientX, y: event.clientY };
+      } else return;
+      yaw -= movementX * 0.0022;
+      pitch -= movementY * 0.0022;
       pitch = THREE.MathUtils.clamp(pitch, -1.35, 1.35);
       camera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
+    function onCanvasPointerDown(event) {
+      if (!['reviewing', 'results'].includes(gameState?.phase) || event.button !== 0) return;
+      showcaseDragLook = true;
+      lastShowcasePointer = { x: event.clientX, y: event.clientY };
+    }
+    function onShowcasePointerUp() { showcaseDragLook = false; }
     function onPointerLockChange() {
       const locked = document.pointerLockElement === renderer.domElement;
       worldFrame.classList.toggle('is-locked', locked);
       if (locked) updateMovementMode();
       else {
         statusLabel.textContent = gameState?.phase === 'reviewing'
-          ? 'Cursor livre para votar · clique no cenário para inspecionar a construção.'
-          : 'Clique no cenário para continuar';
+          ? 'VISITAÇÃO · WASD para andar · arraste o mouse para olhar · 1–7 para votar.'
+          : gameState?.phase === 'results'
+            ? 'VISITAÇÃO DA OBRA CAMPEÃ · WASD para andar · arraste o mouse para olhar.'
+            : 'Clique no cenário para continuar';
         clearKeys();
       }
     }
@@ -2391,7 +2910,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       statusLabel.textContent = 'Não foi possível capturar o mouse';
     }
     function onCanvasClick() {
-      if (gameState?.phase === 'results') return;
+      if (['reviewing', 'results'].includes(gameState?.phase)) return;
       if (inventoryPanel && !inventoryPanel.classList.contains('hidden')) return;
       if (document.pointerLockElement !== renderer.domElement) {
         try {
@@ -2423,6 +2942,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     function onResize() { resizeRenderer(); }
 
     renderer.domElement.addEventListener('click', onCanvasClick);
+    renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    document.addEventListener('pointerup', onShowcasePointerUp);
     renderer.domElement.addEventListener('mousedown', onCanvasMouseDown);
     renderer.domElement.addEventListener('contextmenu', onCanvasContextMenu);
     renderer.domElement.addEventListener('wheel', onCanvasWheel, { passive: false });
@@ -2449,11 +2970,16 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
     worldResizeObserver?.observe(canvasHost);
     resizeRenderer();
 
+    let lastHudRefreshAt = 0;
     function animate(now) {
       if (disposed) return;
       animationFrame = requestAnimationFrame(animate);
       const delta = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
+      if (now - lastHudRefreshAt >= 200) {
+        updateGameHud();
+        lastHudRefreshAt = now;
+      }
 
       if (reviewCameraTransition) {
         const blend = 1 - Math.exp(-delta * 5.5);
@@ -2473,7 +2999,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         }
       }
 
-      if (document.pointerLockElement === renderer.domElement && !reviewCameraTransition) {
+      const inspectWithoutLock = ['reviewing', 'results'].includes(gameState?.phase);
+      if ((document.pointerLockElement === renderer.domElement || inspectWithoutLock) && !reviewCameraTransition) {
         const forwardInput = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
         const sideInput = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
         const speed = keys.has('shift') ? 8 : 5.2;
@@ -2490,7 +3017,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
           // Colisão por eixo permite deslizar ao longo das paredes dos blocos.
           movePlayerHorizontally('x', moveX);
           movePlayerHorizontally('z', moveZ);
-          if (gameState?.phase === 'reviewing' && reviewMovementBounds) {
+          if (['reviewing', 'results'].includes(gameState?.phase) && reviewMovementBounds) {
             camera.position.x = THREE.MathUtils.clamp(camera.position.x, reviewMovementBounds.minX, reviewMovementBounds.maxX);
             camera.position.z = THREE.MathUtils.clamp(camera.position.z, reviewMovementBounds.minZ, reviewMovementBounds.maxZ);
           }
@@ -2523,6 +3050,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
       broadcastPlayerPosition(now);
       updateRemoteAvatars(delta);
       updatePlotWeather(delta, now / 1000);
+      updateWinnerFireworks(delta, now);
       hubCrystals.forEach((crystal, index) => {
         crystal.rotation.y += delta * (0.7 + index * 0.08);
         crystal.position.y = 1.45 + Math.sin(now / 850 + index * 1.4) * 0.12;
@@ -2545,6 +3073,8 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         window.removeEventListener('voxel:game-state', onGameStateUpdated);
         if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
         renderer.domElement.removeEventListener('click', onCanvasClick);
+        renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+        document.removeEventListener('pointerup', onShowcasePointerUp);
         renderer.domElement.removeEventListener('mousedown', onCanvasMouseDown);
         renderer.domElement.removeEventListener('contextmenu', onCanvasContextMenu);
         renderer.domElement.removeEventListener('wheel', onCanvasWheel);
@@ -2573,6 +3103,7 @@ import { getAvatarAnimationPose, isDoubleTap, SPACE_DOUBLE_TAP_WINDOW_MS } from 
         window.removeEventListener('voxel:players-state', onPlayersState);
         clearPlotVisuals();
         clearReviewBackdrop();
+        clearWinnerFireworks();
         for (const playerId of [...remoteAvatars.keys()]) removeRemoteAvatar(playerId);
         const disposedMaterials = new Set();
         sceneObjects.forEach((object) => {

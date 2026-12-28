@@ -534,7 +534,7 @@
       elements.themeVoteStatus.textContent = review
         ? `Construção ${review.index} de ${review.total} · votos recebidos ${review.votedCount}/${review.requiredVotes}.`
         : 'Apresentando as construções.';
-      elements.themeActionHint.textContent = 'Avalie cada construção com uma das sete categorias clássicas, de Super Poop a Legendary. O autor permanece anônimo.';
+      elements.themeActionHint.textContent = 'Visite cada construção livremente. O nome do construtor e as sete opções de nota aparecem na faixa inferior.';
     } else if (game.phase === 'results') {
       elements.themePhasePill.textContent = 'RESULTADO';
       elements.themeVoteStatus.textContent = 'A votação terminou. O pódio da rodada está pronto.';
@@ -667,12 +667,12 @@
     heading.className = 'review-heading';
     const kicker = document.createElement('p');
     kicker.className = 'eyebrow';
-    kicker.textContent = 'APRESENTAÇÃO ANÔNIMA';
+    kicker.textContent = `OBRA DE ${review.playerName || 'JOGADOR'}`;
     const title = document.createElement('h2');
     title.textContent = `Construção ${review.index} de ${review.total}`;
     const subtitle = document.createElement('p');
     subtitle.className = 'review-subtitle';
-    subtitle.textContent = `Observe o terreno destacado no mundo 3D. O nome de quem construiu não será mostrado durante a votação.`;
+    subtitle.textContent = 'A cabine foi aberta. Caminhe ao redor da construção e escolha sua nota; a próxima obra será exibida automaticamente.';
     heading.append(kicker, title, subtitle);
 
     const status = document.createElement('div');
@@ -750,6 +750,11 @@
     createReviewPanelContent(elements.reviewPanelLobby, room, false);
     createReviewPanelContent(elements.reviewPanelWorld, room, true);
   }
+
+  window.addEventListener('voxel:review-vote-hotkey', (event) => {
+    const score = Number(event.detail?.score);
+    if ([1, 2, 4, 7, 10, 14, 18].includes(score)) castBuildVote(score);
+  });
 
   async function castBuildVote(score) {
     const review = state.currentRoom?.game?.review;

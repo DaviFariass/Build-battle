@@ -18,6 +18,8 @@ function createManager(options = {}) {
     maxPlayers: options.maxPlayers ?? 2,
     codeGenerator: () => codes.shift(),
     now: () => 1000,
+    setTimeoutFn: () => null,
+    clearTimeoutFn: () => {},
   });
 }
 
@@ -46,6 +48,21 @@ test('diretório lista todas as salas e indica corretamente quais aceitam entrad
   assert.equal(byCode.get('BUSY01').joinable, false);
   assert.equal(byCode.get('BUSY01').statusLabel, 'Partida em andamento');
   assert.equal(byCode.get('BUSY01').phaseLabel, 'Construção em andamento');
+});
+
+
+test('salas sem jogadores conectados ficam no diretório apenas como aguardando reconexão', () => {
+  const manager = createManager();
+  manager.createRoom('host-open', 'Ana');
+  manager.disconnectPlayer('host-open');
+
+  const [summary] = manager.getPublicRoomDirectory();
+  assert.equal(summary.connectedPlayerCount, 0);
+  assert.equal(summary.joinable, false);
+  assert.equal(summary.statusLabel, 'Aguardando reconexão');
+  const join = manager.joinRoom('OPEN01', 'new-player', 'Caio');
+  assert.equal(join.ok, false);
+  assert.match(join.error, /conectado|reconexão/i);
 });
 
 test('diretório público não expõe jogadores, construções ou tokens de reconexão', () => {
